@@ -10,7 +10,7 @@ Forge Browser: Downloader
 
 ## Short description (80 chars max)
 
-Fast browser with pause/resume downloads that survive network drops.
+Downloader browser: video button, status saver, ad-block, data saver.
 
 ## Full description
 
@@ -27,13 +27,23 @@ every megabyte.
   file twice.
 - Safe, organized filenames in your Download folder.
 
-**Built-in media finder**
-One tap lists the video, audio, and files the current page openly
-serves, so saving them doesn't need a separate downloader app.
+**Built-in video download button**
+When a page has playable video, a floating download button appears
+automatically — no separate downloader app needed. Open streams
+download as a single file; protected streams are labelled honestly.
+
+**WhatsApp Status Saver + file manager**
+Save viewed statuses before they expire. Manage downloads and files
+without a separate app.
+
+**Ad-block, data saver, private**
+Bundled ad/tracker blocker, lite mode that blocks images/autoplay,
+incognito tabs, reader mode, pop-up blocker, Do Not Track.
 
 **A real browser, kept light**
-Tabs, address/search bar, back/forward/reload — without the bloat.
-No accounts, no tracking, no data collection.
+Tabs with session restore, history, bookmarks, speed-dial home with
+headlines, desktop mode, dark/light themes — under 1 MB, no accounts,
+no tracking, no data collection.
 
 **Forge Pro (coming soon)**
 More simultaneous downloads, media quality picker, Wi-Fi/off-peak
@@ -48,7 +58,8 @@ Tools · Browser · Download manager
 
 ## Assets still needed
 
-- [ ] App icon (512×512) + feature graphic (1024×500)
+- [x] App icon (512×512 in `docs/ic_launcher_512.png`)
+- [ ] Feature graphic (1024×500)
 - [ ] Phone screenshots from a real device (browser, media finder,
       downloads list, Pro screen)
 - [ ] Privacy policy URL (host `PRIVACY.md`)

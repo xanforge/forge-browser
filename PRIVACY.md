@@ -12,10 +12,19 @@ accounts, no analytics, no advertising SDKs, and no tracking.
 
 ## What stays on your device
 
-- Browsing history, tabs, and settings are stored only on your phone
-  (in the app's local storage / WebView data) and never leave it.
-- Files you download are saved to your device's `Download/ForgeBrowser`
-  folder, under your control.
+- Browsing history, bookmarks, speed-dial shortcuts, open tabs, and
+  settings are stored only on your phone (app-private files / WebView
+  data) and never leave it. Incognito tabs write no history or session.
+- Files you download and statuses you save are stored in the app's
+  `Downloads/ForgeBrowser` folder, under your control.
+- **WhatsApp Status Saver / file manager:** Forge only accesses a
+  folder you explicitly pick with Android's folder picker (e.g.
+  WhatsApp's `.Statuses` folder). It reads statuses you have already
+  viewed so you can save copies; nothing is uploaded anywhere. You can
+  revoke the folder access in Android settings at any time.
+- Home-page headlines are fetched from public BBC/Al Jazeera RSS feeds
+  and cached on-device; no personal data is sent with those requests
+  beyond a normal web request.
 - Clearing the app's data or uninstalling removes this local data.
 
 ## Network access
@@ -29,9 +38,10 @@ policies. We operate no servers in between.
 
 - **Internet / network state** — to load pages, download files, and
   respect Wi-Fi-only download settings.
-- **Notifications / foreground service** — declared for download
-  progress notifications as that feature ships; used only to show your
-  own downloads' status.
+- **Notifications / foreground service** — shows your download
+  progress with pause/cancel while downloads run in the background.
+- **No storage permission** — downloads use the app folder; status
+  saving and the file manager use folders you pick (SAF).
 
 ## Future changes
 

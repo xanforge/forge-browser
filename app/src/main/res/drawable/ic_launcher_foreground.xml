@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Forge flame + F lettermark. Kept inside the adaptive-icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FF6D00"
+        android:pathData="M54,16 C58,28 72,34 74,52 C75,66 66,78 54,78 C42,78 33,66 35,52 C36,42 43,36 46,27 C48,32 51,35 54,37 C52,30 52,22 54,16 Z"/>
+    <path android:fillColor="#FFC107"
+        android:pathData="M54,40 C58,48 64,52 64,61 C64,70 60,76 54,76 C48,76 44,70 44,61 C44,53 50,48 54,40 Z"/>
+    <!-- F lettermark -->
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M45,46h19v6h-12v5h10v6h-10v11h-7z"/>
+    <!-- download bar -->
+    <path android:fillColor="#FF6D00"
+        android:pathData="M40,84h28v5h-28z"/>
+</vector>

@@ -4,11 +4,15 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Environment
+import com.xanforge.forgebrowser.core.DownloadHeaders
 import com.xanforge.forgebrowser.core.DownloadQueue
+import com.xanforge.forgebrowser.core.HlsPlaylist
+import com.xanforge.forgebrowser.core.MediaSniffer
 import com.xanforge.forgebrowser.core.DownloadState
 import com.xanforge.forgebrowser.core.DownloadTask
 import com.xanforge.forgebrowser.core.FileNames
 import com.xanforge.forgebrowser.core.NetworkType
+import com.xanforge.forgebrowser.core.ProgressTracker
 import com.xanforge.forgebrowser.core.ResumePolicy
 import java.io.File
 import java.io.FileOutputStream
@@ -21,9 +25,8 @@ import java.util.concurrent.Executors
 /**
  * Android-side download runner built on the pure-Kotlin core queue.
  *
- * MVP honesty: downloads run on a background thread while the app process
- * is alive. A foreground service (so downloads survive the app being
- * swiped away) is on the roadmap; pause/resume already works because
+ * Downloads run under a foreground service (DownloadService) so they
+ * survive the app being backgrounded; pause/resume works because
  * partial files are kept and resumed with HTTP Range requests.
  */
 object DownloadEngine {
@@ -31,13 +34,26 @@ object DownloadEngine {
     val queue = DownloadQueue(maxConcurrent = 2, wifiOnly = false)
 
     private val executor = Executors.newFixedThreadPool(2)
+
+    /** Per-task replay headers (Referer/UA/cookies). Memory only. */
+    private val headersByTask = mutableMapOf<String, DownloadHeaders>()
     private val listeners = mutableListOf<() -> Unit>()
 
     @Volatile
     private var appContext: Context? = null
 
+    /** Rolling speed/ETA trackers per task, for UI + notification. */
+    val trackers = mutableMapOf<String, ProgressTracker>()
+
     fun init(context: Context) {
         appContext = context.applicationContext
+        queue.wifiOnly = Prefs.settings(context).wifiOnlyDownloads
+    }
+
+    fun downloadDirFor(ctx: Context): File {
+        val base = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            ?: File(Environment.getExternalStorageDirectory(), "Download")
+        return File(base, "ForgeBrowser").apply { mkdirs() }
     }
 
     fun addListener(listener: () -> Unit) {
@@ -49,19 +65,44 @@ object DownloadEngine {
     }
 
     private fun notifyChanged() {
+        val now = System.currentTimeMillis()
+        for (task in queue.all()) {
+            if (task.state == DownloadState.DOWNLOADING) {
+                synchronized(trackers) {
+                    trackers.getOrPut(task.id) { ProgressTracker() }
+                        .record(task.downloadedBytes, now)
+                }
+            }
+        }
+        val ctx = appContext
+        if (ctx != null && queue.all().any {
+                it.state == DownloadState.DOWNLOADING || it.state == DownloadState.QUEUED
+            }
+        ) {
+            runCatching { DownloadService.start(ctx) }
+        }
         val snapshot = synchronized(listeners) { listeners.toList() }
         snapshot.forEach { it() }
     }
 
     fun downloadDir(): File {
         val ctx = appContext
-        val base = ctx?.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-            ?: File(Environment.getExternalStorageDirectory(), "Download")
-        return File(base, "ForgeBrowser").apply { mkdirs() }
+        return if (ctx != null) {
+            downloadDirFor(ctx)
+        } else {
+            File(
+                File(Environment.getExternalStorageDirectory(), "Download"),
+                "ForgeBrowser",
+            ).apply { mkdirs() }
+        }
     }
 
     /** Enqueues a download and starts it if policy + slots allow. */
-    fun enqueue(url: String, suggestedName: String? = null): DownloadTask {
+    fun enqueue(
+        url: String,
+        suggestedName: String? = null,
+        headers: DownloadHeaders = DownloadHeaders(),
+    ): DownloadTask {
         val existingNames = downloadDir().list()?.toList().orEmpty() +
             queue.all().map { it.fileName }
         val name = FileNames.unique(
@@ -76,6 +117,7 @@ object DownloadEngine {
                 createdAtMs = System.currentTimeMillis(),
             ),
         )
+        synchronized(headersByTask) { headersByTask[task.id] = headers }
         notifyChanged()
         pump()
         return task
@@ -136,12 +178,22 @@ object DownloadEngine {
         var task = queue.get(id) ?: return
         val file = File(downloadDir(), task.fileName)
         try {
+            if (MediaSniffer.extensionOf(task.url) == "m3u8") {
+                runHlsDownload(task, file)
+                return
+            }
             val alreadyHave = if (file.exists()) file.length() else 0L
             val connection = (URL(task.url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 20_000
                 readTimeout = 30_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "ForgeBrowser/0.1 (Android)")
+                val replay = synchronized(headersByTask) { headersByTask[id] }
+                setRequestProperty(
+                    "User-Agent",
+                    replay?.userAgent ?: "ForgeBrowser/0.2 (Android)",
+                )
+                replay?.referer?.let { setRequestProperty("Referer", it) }
+                replay?.cookie?.let { setRequestProperty("Cookie", it) }
                 ResumePolicy.rangeHeader(alreadyHave)?.let {
                     setRequestProperty("Range", it)
                 }
@@ -202,6 +254,97 @@ object DownloadEngine {
             if (current.state == DownloadState.DOWNLOADING) {
                 queue.update(
                     current.withProgress(downloaded, total)
+                        .transitionTo(DownloadState.COMPLETED),
+                )
+            }
+        } catch (e: Exception) {
+            val current = queue.get(id)
+            if (current != null && current.state == DownloadState.DOWNLOADING) {
+                queue.update(
+                    current.transitionTo(
+                        DownloadState.FAILED,
+                        errorMessage = e.message ?: e.javaClass.simpleName,
+                    ),
+                )
+            }
+        } finally {
+            notifyChanged()
+            pump()
+        }
+    }
+
+    /**
+     * Open, unencrypted HLS: fetch playlist, pick best variant, download
+     * segments in order and concatenate into one .ts file. Encrypted
+     * playlists fail honestly — no decryption, ever.
+     */
+    private fun runHlsDownload(task: DownloadTask, file: File) {
+        val id = task.id
+        try {
+            val headers = synchronized(headersByTask) { headersByTask[id] }
+            fun fetchText(url: String): String {
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 20_000
+                    readTimeout = 30_000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", headers?.userAgent ?: "ForgeBrowser/0.2 (Android)")
+                    headers?.referer?.let { setRequestProperty("Referer", it) }
+                    headers?.cookie?.let { setRequestProperty("Cookie", it) }
+                }
+                if (conn.responseCode !in 200..299) {
+                    throw IllegalStateException("HTTP ${conn.responseCode} fetching playlist")
+                }
+                return conn.inputStream.bufferedReader().use { it.readText() }
+            }
+
+            var playlistUrl = task.url
+            var parsed = HlsPlaylist.parse(fetchText(playlistUrl), playlistUrl)
+            if (parsed.isMaster) {
+                val best = HlsPlaylist.bestVariant(parsed)
+                    ?: throw IllegalStateException("No HLS variants found")
+                playlistUrl = best.url
+                parsed = HlsPlaylist.parse(fetchText(playlistUrl), playlistUrl)
+            }
+            if (parsed.encrypted) {
+                throw IllegalStateException("Encrypted HLS stream — cannot download")
+            }
+            if (parsed.segments.isEmpty()) {
+                throw IllegalStateException("No segments in HLS playlist (live stream?)")
+            }
+
+            var downloaded = 0L
+            FileOutputStream(file, false).use { out ->
+                for (segmentUrl in parsed.segments) {
+                    val current = queue.get(id) ?: return
+                    if (current.state != DownloadState.DOWNLOADING) return
+                    val conn = (URL(segmentUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 20_000
+                        readTimeout = 30_000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", headers?.userAgent ?: "ForgeBrowser/0.2 (Android)")
+                        headers?.referer?.let { setRequestProperty("Referer", it) }
+                        headers?.cookie?.let { setRequestProperty("Cookie", it) }
+                    }
+                    if (conn.responseCode !in 200..299) {
+                        throw IllegalStateException("HTTP ${conn.responseCode} fetching segment")
+                    }
+                    conn.inputStream.use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            out.write(buffer, 0, read)
+                            downloaded += read
+                        }
+                    }
+                    queue.update(current.withProgress(downloaded, -1L))
+                    notifyChanged()
+                }
+            }
+            val current = queue.get(id) ?: return
+            if (current.state == DownloadState.DOWNLOADING) {
+                queue.update(
+                    current.withProgress(downloaded, downloaded)
                         .transitionTo(DownloadState.COMPLETED),
                 )
             }

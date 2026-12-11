@@ -4,12 +4,14 @@ An Android-first browser with a **built-in file/media downloader**, built by
 [XanForge](https://github.com/xanforge) for phone users who pay for every
 megabyte.
 
-> **Status: MVP (v0.1.0), debug APK built.** The download/media core is
-> real and unit-tested (26 tests, passing). A signed debug APK
-> (713 KB, minSdk 26, targetSdk 34) has been built and verified with
-> `apksigner`/`aapt2`; on-device testing is the immediate next step.
-> Play Store submission still requires target SDK 36 and a signed .aab
-> (see [MONETIZATION.md](MONETIZATION.md)).
+> **Status: v0.2.0, debug APK built (~898 KB).** Phoenix + Titanium
+> feature merge: floating video download button, WhatsApp Status
+> Saver, file manager, ad-block, data saver, incognito, reader mode,
+> home speed-dial + headlines, foreground downloads. The core is
+> unit-tested (54 tests, passing); the signed
+> debug APK (minSdk 26, targetSdk 34) is verified with
+> `apksigner`/`aapt2`. Play Store submission still requires target
+> SDK 36 and a signed .aab (see [MONETIZATION.md](MONETIZATION.md)).
 
 ## Why
 
@@ -21,8 +23,15 @@ network hiccup waste real money. Forge Browser is built around that:
   the download; it resumes from the byte it reached, not from zero.
 - **Wi-Fi-only policy** in the queue: downloads can wait for Wi-Fi instead
   of silently burning mobile data.
-- **Media sniffer**: one tap lists video/audio/files the current page
-  openly serves, so saving them does not need a separate downloader app.
+- **Always-on video detection**: whenever a page has playable video,
+  an orange floating ⬇ button appears automatically (with a count
+  badge). Detection watches the network requests the page makes
+  (including extensionless CDN URLs from X, TikTok, Facebook,
+  Instagram, YouTube), scans `<video>`/`<audio>` DOM sources and
+  `og:video` meta, and rescans as feeds inject new players. Downloads
+  replay the page's Referer/User-Agent/cookies so session-bound CDN
+  links keep working. Open, unencrypted HLS streams download as one
+  `.ts` file.
 - **No duplicate downloads**: tapping the same link twice reuses the
   existing task.
 - **Safe filenames**: server-provided names are sanitized and collisions
@@ -31,18 +40,65 @@ network hiccup waste real money. Forge Browser is built around that:
 ### Boundary
 
 Forge Browser downloads media and files that a page **openly serves**
-(direct file URLs in markup or page resources). It does **not** circumvent
-DRM, paywalls, or streaming-service protection, and it is not a tool for
-ripping protected streams. HLS (`.m3u8`) entries are detected and flagged
-as streams; downloading them is a roadmap item and will only ever apply to
-openly served, unprotected streams.
+for playback (markup sources and the media requests the page itself
+makes). It does **not** circumvent DRM, paywalls, login walls, or
+streaming-service protection, never cracks signature ciphers, and is
+not a tool for ripping protected streams. Honest per-platform limits:
+
+- **X / TikTok / Facebook / Instagram**: progressive MP4s the player
+  loads are detected and downloadable with session headers.
+- **Generic sites**: direct video/audio files and open HLS streams
+  download; encrypted HLS and DASH are detected and labelled, not
+  decrypted.
+- **YouTube**: streams are detected, but they may be video-only,
+  expire quickly, or be protected — the picker says so per item and a
+  download may fail. Protected videos will not download.
+
+## Features (Phoenix + Titanium, realistic set)
+
+**Phoenix side:** WhatsApp Status Saver (SAF folder picker — only the
+`.Statuses` folder you pick, no broad storage permission), scoped file
+manager (downloads + picked folder, sort/open/share/rename/delete),
+bundled ad/tracker blocker with per-site allowlist + blocked counter,
+data-saver lite mode (block images/autoplay, JS toggle, text zoom —
+honestly labelled; no proxy compression), incognito tabs, built-in
+video/audio player, home page with speed-dial + bookmarks + cached RSS
+headlines, desktop mode, multiple search engines, dark/light themes.
+
+**Titanium side (built-in equivalents):** privacy controls (clear
+history/cache/cookies, cookie toggle, pop-up blocker, Do Not Track),
+external download-manager handoff, reader mode, find in page,
+share/copy/shortcut/translate, consolidated Settings. **Chrome
+extension support is not possible in a WebView app** — it needs a
+Chromium fork (Titanium is ~80–300 MB; Forge is under 1 MB) — so it is
+roadmap, not faked.
+
+**Core:** persistent history/bookmarks, tab switcher + session restore,
+downloads with live speed/ETA under a foreground service (progress
+notification, pause/cancel), long-press link/image menu, error page
+with retry, SSL warnings that never silently proceed.
+
+**Excluded as unrealistic (roadmap):** Chrome extensions (Chromium
+fork), BitTorrent/magnet (heavy native lib), true proxy data
+compression (server infra/cost), YouTube/DRM/protected-stream
+downloading (Google policy — Phoenix excludes YouTube too), account
+sync/passkeys.
 
 ## Architecture
 
 ```
 app/src/main/java/com/xanforge/forgebrowser/
-├── MainActivity.kt        Browser shell: tabs, address/search, media button
-├── DownloadsActivity.kt   Downloads list: progress, pause/resume/cancel
+├── MainActivity.kt        Shell: tabs, home, menu, detection, ad-block
+├── DownloadsActivity.kt   Downloads: speed/ETA, pause/resume/retry/play
+├── StatusSaverActivity.kt WhatsApp .Statuses via SAF, preview/save/share
+├── FilesActivity.kt       Scoped file manager (downloads + picked folder)
+├── SettingsActivity.kt    All toggles (privacy, data saver, appearance)
+├── HistoryActivity.kt     History + bookmarks (search/delete/clear)
+├── ReaderActivity.kt      Clean reading view, font size
+├── PlayerActivity.kt      Built-in video/audio player, fullscreen
+├── DownloadService.kt     Foreground service + progress notification
+├── FileShareProvider.kt   content:// sharing without AndroidX
+├── Prefs.kt               Settings + private-file stores + theme
 ├── BrowserTab.kt          Tab model + address-bar resolution
 ├── DownloadEngine.kt      Android runner: HttpURLConnection + Range resume
 └── core/                  Pure Kotlin, no Android imports, JVM-tested
@@ -50,7 +106,12 @@ app/src/main/java/com/xanforge/forgebrowser/
     ├── DownloadQueue.kt   Concurrency cap, Wi-Fi-only policy, dedupe
     ├── FileNames.kt       Sanitization, Content-Disposition, collisions
     ├── ProgressTracker.kt Rolling-window speed / ETA, formatting
-    ├── MediaSniffer.kt    Media detection, classification, ranking
+    ├── MediaSniffer.kt    Media detection (CDN heuristics), ranking, headers
+    ├── HlsPlaylist.kt     Open-HLS playlist parsing (encrypted = refused)
+    ├── AdBlock.kt         Bundled ad/tracker host blocklist + allowlist
+    ├── Stores.kt          History/bookmark/dial/session codecs + rules
+    ├── AppSettingsModel.kt Settings model, search engines, themes
+    ├── MediaFiles.kt      Status/file kinds, sorting, reader, RSS parse
     └── Monetization.kt    Free/Pro feature flags, ad-slot placeholders
 ```
 
@@ -59,17 +120,22 @@ power a desktop build later, and every rule (state transitions, resume
 decisions, filename safety, media ranking) is covered by unit tests that
 run on a plain JVM.
 
-## MVP scope (this scaffold)
+## Scope
 
 - [x] WebView browser shell: address/search bar, back/forward/reload
 - [x] Basic tabs (open / switch / close, lazy WebViews)
 - [x] Download interception for file links
-- [x] Media sniffer button (🎬) listing page media by type
+- [x] App logo/icon (adaptive + legacy PNG mipmaps) + toolbar mark
+- [x] Always-on video detection (network + DOM + og:video) with
+      floating ⬇ download button and count badge
+- [x] CDN heuristics: X, TikTok, Facebook, Instagram, YouTube
+- [x] Session-header replay (Referer/User-Agent/cookies) on downloads
+- [x] Open unencrypted HLS download (segments → one .ts file)
 - [x] Download queue: max 2 concurrent, dedupe, Wi-Fi-only policy (core)
 - [x] Pause / resume / cancel with partial-file Range resume
 - [x] Downloads screen with per-task progress
 - [x] Free/Pro feature flags + Forge Pro upsell (no payment flow yet)
-- [x] 26 unit tests for the core, passing
+- [x] 38 unit tests for the core, passing
 - [x] First debug APK built + signature-verified
 
 ## Monetization
@@ -86,14 +152,13 @@ Store listing draft: [docs/store-listing.md](docs/store-listing.md).
 
 ## Roadmap
 
-- [ ] On-device test (Infinix SMART 8 class hardware)
+- [x] On-device test started (Infinix SMART 8; v0.2 from user feedback)
 - [ ] Target SDK 36 + signed .aab for Play submission (keystore offline)
 - [ ] Foreground download service + notifications (survive backgrounding)
 - [ ] Persist queue/history/bookmarks across restarts
 - [ ] Wi-Fi-only + data-saver settings UI, network-change auto-pause
 - [ ] Live speed/ETA in the downloads list (tracker already in core)
-- [ ] Quality picker for multi-format media, HLS segment downloading
-      (openly served streams only)
+- [ ] Quality picker UI for multi-format media (ranking exists in core)
 - [ ] History, bookmarks, find-in-page, desktop mode toggle
 - [ ] Designed UI (the MVP shell is programmatic and dependency-free)
 - [ ] Desktop build reusing the pure-Kotlin core
