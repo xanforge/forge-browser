@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Plain platform theme: the MVP shell uses no AndroidX. -->
+    <style name="Theme.ForgeBrowser" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#E65100</item>
+        <item name="android:navigationBarColor">#212121</item>
+        <item name="android:statusBarColor">#212121</item>
+    </style>
+</resources>
