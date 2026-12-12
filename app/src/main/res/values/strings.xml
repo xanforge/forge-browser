@@ -3,4 +3,5 @@
     <string name="app_name">Forge Browser</string>
     <string name="downloads_title">Downloads</string>
     <string name="address_hint">Search or type a web address</string>
+    <string name="widget_desc">Forge search, Status Saver and downloads</string>
 </resources>

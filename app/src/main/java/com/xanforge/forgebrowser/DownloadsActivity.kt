@@ -16,6 +16,7 @@ import com.xanforge.forgebrowser.core.FileKind
 import com.xanforge.forgebrowser.core.FileKinds
 import com.xanforge.forgebrowser.core.formatBytes
 import com.xanforge.forgebrowser.core.formatEta
+import com.xanforge.forgebrowser.core.DownloadHub
 import com.xanforge.forgebrowser.core.bannerVisible
 import java.io.File
 
@@ -27,6 +28,7 @@ import java.io.File
 class DownloadsActivity : Activity() {
 
     private lateinit var listView: ListView
+    private lateinit var hubLabel: android.widget.TextView
     private lateinit var adapter: ArrayAdapter<String>
     private val handler = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {
@@ -48,12 +50,33 @@ class DownloadsActivity : Activity() {
             setPadding(Ui.dp(this@DownloadsActivity, 16), Ui.dp(this@DownloadsActivity, 10),
                 Ui.dp(this@DownloadsActivity, 16), Ui.dp(this@DownloadsActivity, 10))
         }
-        root.addView(Ui.label(this, "⬇ Downloads", settings.theme, 24f))
-        root.addView(Ui.smallLabel(
-            this,
-            "Downloads keep running in the background (notification shows progress).",
-            settings.theme,
-        ))
+        root.addView(Ui.label(this, "⬇ Download Hub", settings.theme, 24f))
+        hubLabel = Ui.smallLabel(this, "", settings.theme)
+        root.addView(hubLabel)
+        val hubRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        hubRow.addView(Ui.button(this, "⏸ Pause all", settings.theme) {
+            DownloadEngine.queue.all()
+                .filter { it.state == DownloadState.DOWNLOADING ||
+                    it.state == DownloadState.QUEUED }
+                .forEach { DownloadEngine.pause(it.id) }
+            render()
+        })
+        hubRow.addView(Ui.button(this, "▶ Resume all", settings.theme) {
+            DownloadEngine.queue.all()
+                .filter { it.state == DownloadState.PAUSED ||
+                    it.state == DownloadState.FAILED }
+                .forEach { DownloadEngine.resume(it.id) }
+            render()
+        })
+        hubRow.addView(Ui.button(this, "🧹 Clear done", settings.theme) {
+            DownloadEngine.queue.all()
+                .filter { it.state.isTerminal }
+                .forEach { DownloadEngine.queue.remove(it.id) }
+            render()
+        })
+        root.addView(hubRow)
         listView = ListView(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
             setBackgroundColor(Ui.bg(settings.theme))
@@ -97,6 +120,12 @@ class DownloadsActivity : Activity() {
 
     private fun render() {
         val tasks = DownloadEngine.queue.all()
+        if (::hubLabel.isInitialized) {
+            val stats = DownloadHub.stats(tasks)
+            hubLabel.text = stats.summaryLine +
+                (stats.largestFileName?.let { "\nLargest: $it" } ?: "") +
+                "\nResume + speed/ETA on every file; background-safe."
+        }
         val rows = if (tasks.isEmpty()) {
             com.xanforge.forgebrowser.core.UiDesign.emptyState("downloads")
                 .let { listOf("${it.icon}  ${it.title}\n\n${it.body}") }

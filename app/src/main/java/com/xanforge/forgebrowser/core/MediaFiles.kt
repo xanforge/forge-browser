@@ -91,12 +91,63 @@ object StatusFiles {
 
     /** Guidance shown before the user picks the folder with SAF. */
     val PICKER_GUIDANCE: String =
-        "Pick the WhatsApp statuses folder:\n\n" +
-            "WhatsApp: Android/media/com.whatsapp/WhatsApp/Media/.Statuses\n\n" +
-            "WhatsApp Business: Android/media/com.whatsapp.w4b/WhatsApp Business/Media/.Statuses\n\n" +
-            "Older phones: WhatsApp/Media/.Statuses\n\n" +
+        "Forge will open the picker right at the statuses folder — " +
+            "just tap \u201CUse this folder\u201D, then Allow.\n\n" +
             "Only statuses you have already viewed appear there. " +
-            "Forge only reads the folder you pick — no broad storage access."
+            "Forge only reads that one folder — no broad storage access."
+}
+
+/**
+ * Auto-locate candidates for the hidden WhatsApp ".Statuses" folder,
+ * most-likely first. Relative to the primary shared-storage root.
+ * Pure strings so the ordering / doc-id rules are JVM-testable.
+ */
+object StatusPaths {
+    data class Candidate(val label: String, val relativePath: String)
+
+    val CANDIDATES: List<Candidate> = listOf(
+        Candidate("WhatsApp",
+            "Android/media/com.whatsapp/WhatsApp/Media/.Statuses"),
+        Candidate("WhatsApp Business",
+            "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/.Statuses"),
+        Candidate("WhatsApp (older phones)", "WhatsApp/Media/.Statuses"),
+        Candidate("WhatsApp Business (older phones)",
+            "WhatsApp Business/Media/.Statuses"),
+        Candidate("GBWhatsApp",
+            "Android/media/com.gbwhatsapp/GBWhatsApp/Media/.Statuses"),
+        Candidate("GBWhatsApp (older phones)", "GBWhatsApp/Media/.Statuses"),
+    )
+
+    /** ExternalStorageProvider document id for a relative path. */
+    fun documentId(relativePath: String): String =
+        "primary:" + relativePath.trim('/')
+
+    /** True when a picked folder is (or ends in) a .Statuses folder. */
+    fun isStatusesFolder(nameOrPath: String): Boolean {
+        val clean = nameOrPath.trim().trimEnd('/').lowercase()
+        return clean == ".statuses" || clean.endsWith("/.statuses") ||
+            clean.endsWith(":.statuses") || clean.endsWith("%2f.statuses")
+    }
+
+    /**
+     * If the user picked a parent (WhatsApp / Media / Android …),
+     * the child names to descend into while hunting .Statuses.
+     * Depth is capped by the caller; names are case-insensitive.
+     */
+    val DESCEND_NAMES = setOf(
+        ".statuses", "media", "whatsapp", "whatsapp business",
+        "gbwhatsapp", "com.whatsapp", "com.whatsapp.w4b",
+        "com.gbwhatsapp", "android",
+    )
+
+    fun shouldDescend(folderName: String): Boolean =
+        folderName.trim().lowercase() in DESCEND_NAMES
+
+    /** Label for a found path, for the "Found: WhatsApp" chip. */
+    fun labelFor(relativePath: String): String =
+        CANDIDATES.firstOrNull {
+            relativePath.replace("\\", "/").endsWith(it.relativePath)
+        }?.label ?: "WhatsApp"
 }
 
 enum class FileSort { NEWEST, OLDEST, NAME, SIZE }

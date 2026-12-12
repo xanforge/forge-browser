@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.3.7 — 2026-12-12
+Premium UI/UX + Status Saver auto-locate.
+
+- **Status Saver auto-locate**: Forge finds the hidden .Statuses
+  folder itself — direct scan of WhatsApp / WhatsApp Business /
+  legacy paths first, then the folder picker opens pre-opened at
+  the right folder (just tap "Use this folder" → Allow).
+  Picking a parent folder (WhatsApp/Media) also works: Forge
+  descends and finds .Statuses. Folders are remembered; WhatsApp
+  + Business merge into one grid.
+- **Status grid**: 3-column thumbnail grid (photos + video
+  frames), All/Photos/Videos filter chips, saved badge,
+  tap to preview, long-press to save, auto-refresh on return.
+- **Premium UI**: deeper charcoal + ember-tinted gradient
+  backgrounds, glass toolbar/bottom bar, layered gradient
+  cards with soft shadows, 3-stop ember gradient, selected
+  bottom-nav pill, feed-tab pills, gradient Me profile card,
+  icon badges in Tools, haptic ticks, springier motion.
+- **Premium pack**: personalized greeting + smart subtitle,
+  skeleton shimmer, smart Download Hub (stats, pause/resume all,
+  clear done; resume + speed/ETA kept), data-saver meter
+  (labelled estimate), privacy shield score with tips, one-tap
+  cache clean (history/cookies untouched), offline reading,
+  edge-swipe gesture nav (back/forward), dynamic Auto day/night
+  theme, haptics + spring animations throughout.
+- **Smart tools**: on-device extractive Smart summary (no cloud
+  AI), translate link, QR share, PIN app lock (salted hash only),
+  tab carousel cards, split tabs side-by-side, picture-in-picture,
+  reader sepia/light/dark + font size, adblock stats, incognito
+  toggle, home-screen widget (Search/Status/Downloads/Incognito),
+  voice search, screenshot + annotate (draw/undo/save/share),
+  PDF print, unit/currency converter (user-entered rate),
+  football RSS in feed, novel reader (paste text), background
+  music player service, manual clipboard saves, per-site visit
+  stats with estimated data (Android exposes no exact per-site
+  data/battery, so Forge does not fake it).
+- **Local tools**: price tracker list, job-alerts RSS, crypto &
+  forex widget (public price APIs, labelled sources), expense
+  tracker, habit streaks, accent themes (Ember/Ocean/Forest/
+  Royal/Mono), honest Share Forge invite (no referral rewards
+  program exists). Cloud sync, extensions and AI chat are listed
+  as honest "coming soon" — no fake functionality.
+- 126 unit tests passing. Ads gate unchanged (3 rewarded ads =
+  24-hour download pass; debug = Google test ads).
+
 ## 0.3.6 — 2026-12-12
 Phone file manager + junk clean.
 

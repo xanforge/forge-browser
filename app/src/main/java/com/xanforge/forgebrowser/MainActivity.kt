@@ -106,6 +106,22 @@ import com.xanforge.forgebrowser.core.FeedItem
 import com.xanforge.forgebrowser.core.FeedParser
 import com.xanforge.forgebrowser.core.FeedSources
 import com.xanforge.forgebrowser.core.UiDesign
+import com.xanforge.forgebrowser.core.Converter
+import com.xanforge.forgebrowser.core.DataSaverMeter
+import com.xanforge.forgebrowser.core.GestureNav
+import com.xanforge.forgebrowser.core.PersonalGreeting
+import com.xanforge.forgebrowser.core.PinLock
+import com.xanforge.forgebrowser.core.PrivacyScore
+import com.xanforge.forgebrowser.core.SiteStats
+import com.xanforge.forgebrowser.core.Summarizer
+import com.xanforge.forgebrowser.core.formatBytes
+import com.xanforge.forgebrowser.core.AccentThemes
+import com.xanforge.forgebrowser.core.Expense
+import com.xanforge.forgebrowser.core.ExpenseTracker
+import com.xanforge.forgebrowser.core.Habit
+import com.xanforge.forgebrowser.core.HabitTracker
+import com.xanforge.forgebrowser.core.PriceItem
+import com.xanforge.forgebrowser.core.PriceTracker
 import android.graphics.Typeface
 import android.content.res.ColorStateList
 import org.json.JSONTokener
@@ -161,6 +177,10 @@ class MainActivity : Activity() {
     private var currentSuggestions: List<Suggestion> = emptyList()
     private var closedTabs: List<ClosedTab> = emptyList()
     private var suppressSuggestions = false
+    private var pinUnlocked = false
+    private var gestureStartX = 0f
+    private var gestureStartY = 0f
+    private var splitMode = false
 
     private companion object {
         const val REQUEST_VOICE = 41
@@ -185,6 +205,9 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = Prefs.settings(this)
+        AccentThemes.byName(Prefs.accentName(this)).let {
+            Ui.ORANGE = it.start; Ui.AMBER = it.end
+        }
         closedTabs = Stores.closedTabs(this)
         DownloadEngine.init(this)
         CookieManager.getInstance().setAcceptCookie(settings.cookiesEnabled)
@@ -216,10 +239,78 @@ class MainActivity : Activity() {
             }
             else -> openTab(BrowserTab.HOME_URL)
         }
+        handleWidgetIntent(intent)
+        checkPinLock()
+    }
+
+    private fun handleWidgetIntent(intent: Intent?) {
+        when (intent?.action) {
+            ForgeWidget.ACTION_STATUS ->
+                startActivity(Intent(this, StatusSaverActivity::class.java))
+            ForgeWidget.ACTION_DOWNLOADS ->
+                startActivity(Intent(this, DownloadsActivity::class.java))
+            ForgeWidget.ACTION_INCOGNITO -> openTab(BrowserTab.HOME_URL, incognito = true)
+            ForgeWidget.ACTION_SEARCH -> {
+                currentPage = "home"; showHome()
+                addressBar.requestFocus()
+            }
+        }
+    }
+
+    /** PIN / app lock: ask once per process when a PIN is set. */
+    private fun checkPinLock() {
+        val hash = Prefs.pinHash(this) ?: return
+        if (pinUnlocked) return
+        val input = EditText(this).apply {
+            hint = "PIN"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        }
+        AlertDialog.Builder(this)
+            .setTitle("🔒 Forge is locked")
+            .setView(input)
+            .setCancelable(false)
+            .setPositiveButton("Unlock") { _, _ ->
+                if (PinLock.verify(input.text.toString().trim(),
+                        Prefs.pinSalt(this), hash)) {
+                    pinUnlocked = true
+                } else {
+                    Toast.makeText(this, "Wrong PIN", Toast.LENGTH_SHORT).show()
+                    checkPinLock()
+                }
+            }
+            .setNegativeButton("Exit") { _, _ -> finish() }
+            .show()
+    }
+
+    /** Edge-swipe gesture navigation on web pages. */
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                gestureStartX = event.x; gestureStartY = event.y
+            }
+            android.view.MotionEvent.ACTION_UP -> {
+                if (tabs.isNotEmpty() && !activeTab.isHome) {
+                    when (GestureNav.decide(
+                        gestureStartX, event.x, event.y - gestureStartY,
+                        resources.displayMetrics.widthPixels,
+                        edgePx = Ui.dp(this, 28).toFloat(),
+                        minSwipePx = Ui.dp(this, 72).toFloat(),
+                    )) {
+                        GestureNav.Action.BACK -> goBackInApp()
+                        GestureNav.Action.FORWARD ->
+                            activeTab.webView?.let { if (it.canGoForward()) it.goForward() }
+                        GestureNav.Action.NONE -> Unit
+                    }
+                }
+            }
+        }
+        return super.dispatchTouchEvent(event)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        handleWidgetIntent(intent)
         val url = intent.dataString
             ?: intent.getStringExtra(Intent.EXTRA_TEXT)
                 ?.let { Regex("https?://\\S+").find(it)?.value }
@@ -527,7 +618,8 @@ class MainActivity : Activity() {
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(Color.WHITE)
             background = Ui.emberGradient(this@MainActivity, UiDesign.RADIUS_PILL)
-            elevation = Ui.dp(this@MainActivity, 8).toFloat()
+            elevation = Ui.dp(this@MainActivity, UiDesign.ELEV_FLOATING).toFloat()
+            if (Build.VERSION.SDK_INT >= 28) outlineSpotShadowColor = Ui.ORANGE
             visibility = View.GONE
             Ui.addPressScale(this)
             setOnClickListener { onDownloadButtonTapped() }
@@ -644,34 +736,55 @@ class MainActivity : Activity() {
         if (!::toolbar.isInitialized) return
         val incognito = tabs.getOrNull(activeTabIndex)?.incognito == true
         val barColor = if (incognito) Ui.incognitoBg() else Ui.bg(theme)
-        toolbar.setBackgroundColor(barColor)
+        if (incognito) toolbar.setBackgroundColor(barColor)
+        else toolbar.background = Ui.pageGradient(theme)
         findBar.setBackgroundColor(if (incognito) Ui.incognitoBg() else Ui.surface(theme))
         root.setBackgroundColor(Ui.bg(theme))
         if (::bottomBar.isInitialized) {
-            bottomBar.background = Ui.rounded(
-                this,
-                if (incognito) Ui.incognitoSurface() else Ui.surface(theme),
-                0,
-                if (incognito) null else Ui.stroke(theme),
-            )
-            bottomButtons.forEach {
-                it.setTextColor(if (incognito) Color.WHITE else Ui.muted(theme))
+            bottomBar.background = if (incognito) {
+                Ui.rounded(this, Ui.incognitoSurface(), 0)
+            } else {
+                Ui.glass(this, theme, 0)
             }
-            // Active page is the ember anchor in the bottom bar.
+            bottomBar.elevation = Ui.dp(this, UiDesign.ELEV_FLOATING).toFloat()
+            // Premium bottom nav: selected item gets an ember pill.
             val activeIdx = when (currentPage) {
                 "tools" -> 1; "me" -> 3; else -> 0
             }
-            bottomButtons.getOrNull(activeIdx)?.setTextColor(Ui.ORANGE)
+            bottomButtons.forEachIndexed { i, btn ->
+                val selected = i == activeIdx && !incognito
+                btn.setTextColor(
+                    when {
+                        incognito -> Color.WHITE
+                        selected -> Ui.ORANGE
+                        else -> Ui.muted(theme)
+                    },
+                )
+                btn.typeface = Typeface.create(
+                    "sans-serif-medium",
+                    if (selected) Typeface.BOLD else Typeface.NORMAL,
+                )
+                btn.background = if (selected) {
+                    Ui.rounded(this, Ui.emberSoft(theme), UiDesign.RADIUS_PILL)
+                } else {
+                    Ui.rounded(this, Color.TRANSPARENT, UiDesign.RADIUS_PILL)
+                }
+            }
         }
         if (::omnibox.isInitialized) {
             val focused = ::addressBar.isInitialized && addressBar.hasFocus()
-            omnibox.background = Ui.rounded(
-                this,
-                if (incognito) Ui.incognitoSurface() else Ui.raised(theme),
-                UiDesign.RADIUS_PILL,
-                if (focused) Ui.ORANGE else if (incognito) null else Ui.stroke(theme),
-            )
-            omnibox.elevation = Ui.dp(this, if (focused) 4 else 1).toFloat()
+            omnibox.background = when {
+                incognito -> Ui.rounded(this, Ui.incognitoSurface(), UiDesign.RADIUS_PILL)
+                focused -> Ui.rounded(this, Ui.raised(theme),
+                    UiDesign.RADIUS_PILL, Ui.ORANGE)
+                else -> Ui.glass(this, theme, UiDesign.RADIUS_PILL)
+            }
+            omnibox.elevation = Ui.dp(
+                this, if (focused) UiDesign.ELEV_RAISED else UiDesign.ELEV_CARD,
+            ).toFloat()
+            if (Build.VERSION.SDK_INT >= 28) {
+                omnibox.outlineSpotShadowColor = Ui.ORANGE
+            }
         }
         if (::suggestionsList.isInitialized) {
             suggestionsList.setBackgroundColor(Ui.surface(theme))
@@ -699,7 +812,7 @@ class MainActivity : Activity() {
             if (incognito) Ui.incognitoSurface() else Ui.surface(theme)
         if (Build.VERSION.SDK_INT >= 23) {
             var flags = window.decorView.systemUiVisibility
-            val lightBars = !incognito && theme != com.xanforge.forgebrowser.core.AppTheme.FORGE_DARK
+            val lightBars = !incognito && !Ui.isDark(theme)
             flags = if (lightBars) {
                 flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
             } else {
@@ -922,20 +1035,93 @@ class MainActivity : Activity() {
         )
     }
 
+    /** Tab carousel: swipeable premium cards, tap to switch. */
     private fun showTabPicker() {
-        val titles = tabs.mapIndexed { i, tab ->
-            val marker = if (i == activeTabIndex) "● " else ""
-            val lock = if (tab.incognito) "🕶 " else ""
-            val group = tab.group?.let { "[$it] " } ?: ""
-            "$marker$lock$group${tab.title.ifBlank { tab.url }}"
-        }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Tabs (${tabs.size})")
-            .setItems(titles) { _, which -> switchToTab(which) }
-            .setPositiveButton("New tab") { _, _ -> openTab(BrowserTab.HOME_URL) }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 12),
+                Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 12))
+        }
+        lateinit var dialog: AlertDialog
+        tabs.forEachIndexed { i, tab ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = if (i == activeTabIndex) {
+                    Ui.emberGradient(this@MainActivity, 20)
+                } else {
+                    Ui.card(this@MainActivity, theme, 20)
+                }
+                elevation = Ui.dp(this@MainActivity, UiDesign.ELEV_RAISED).toFloat()
+                setPadding(Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 16),
+                    Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 16))
+                layoutParams = LinearLayout.LayoutParams(
+                    Ui.dp(this@MainActivity, 190), Ui.dp(this@MainActivity, 230),
+                ).apply { rightMargin = Ui.dp(this@MainActivity, 12) }
+            }
+            val fg = if (i == activeTabIndex) Color.WHITE else Ui.text(theme)
+            card.addView(TextView(this).apply {
+                text = (if (tab.incognito) "🕶 " else "🌐 ") +
+                    tab.title.ifBlank { "Home" }
+                textSize = 16f; maxLines = 3
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(fg)
+            })
+            card.addView(TextView(this).apply {
+                text = tab.url
+                textSize = 11.5f; maxLines = 3
+                setTextColor(if (i == activeTabIndex) Color.argb(220, 255, 255, 255)
+                    else Ui.muted(theme))
+                setPadding(0, Ui.dp(this@MainActivity, 8), 0, 0)
+            })
+            card.addView(View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(1, 0, 1f)
+            })
+            card.addView(TextView(this).apply {
+                text = if (i == activeTabIndex) "● Current tab" else "Tap to open"
+                textSize = 12f; setTextColor(fg)
+            })
+            Ui.addPressScale(card)
+            Ui.springIn(card, i)
+            card.setOnClickListener { dialog.dismiss(); splitMode = false; switchToTab(i) }
+            card.setOnLongClickListener {
+                dialog.dismiss()
+                if (tabs.size > 1) {
+                    activeTabIndex = i; closeActiveTab()
+                }
+                true
+            }
+            row.addView(card)
+        }
+        row.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = Ui.card(this@MainActivity, theme, 20)
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.dp(this@MainActivity, 150), Ui.dp(this@MainActivity, 230),
+            )
+            addView(TextView(this@MainActivity).apply {
+                text = "＋"; textSize = 36f; gravity = Gravity.CENTER
+                setTextColor(Ui.ORANGE)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "New tab"; gravity = Gravity.CENTER
+                setTextColor(Ui.text(theme))
+            })
+            Ui.addPressScale(this)
+            setOnClickListener { dialog.dismiss(); openTab(BrowserTab.HOME_URL) }
+        })
+        val scroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
+        }
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Tabs (${tabs.size}) · long-press card to close")
+            .setView(scroll)
+            .setPositiveButton("⧉ Split tabs") { _, _ -> toggleSplitTabs() }
             .setNeutralButton("More…") { _, _ -> showTabActions() }
-            .setNegativeButton("Close") { _, _ -> closeActiveTab() }
-            .show()
+            .setNegativeButton("Close", null)
+            .create()
+        dialog.show()
     }
 
     private fun showTabActions() {
@@ -1093,11 +1279,20 @@ class MainActivity : Activity() {
         }
         column.addView(TextView(this).apply {
             text = title
-            textSize = 24f
+            textSize = UiDesign.TYPE_DISPLAY
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(Ui.text(theme))
-            setPadding(Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 8),
-                0, Ui.dp(this@MainActivity, 4))
+            setPadding(Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 10),
+                0, Ui.dp(this@MainActivity, 6))
+        })
+        column.addView(View(this).apply {
+            background = Ui.emberGradient(this@MainActivity, UiDesign.RADIUS_PILL)
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.dp(this@MainActivity, 44), Ui.dp(this@MainActivity, 4),
+            ).apply {
+                leftMargin = Ui.dp(this@MainActivity, 4)
+                bottomMargin = Ui.dp(this@MainActivity, 6)
+            }
         })
         return column
     }
@@ -1110,6 +1305,7 @@ class MainActivity : Activity() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = Ui.card(this@MainActivity, theme, UiDesign.RADIUS_CARD)
+            elevation = Ui.dp(this@MainActivity, UiDesign.ELEV_CARD).toFloat()
             setPadding(Ui.dp(this@MainActivity, 6), Ui.dp(this@MainActivity, 6),
                 Ui.dp(this@MainActivity, 6), Ui.dp(this@MainActivity, 6))
             layoutParams = LinearLayout.LayoutParams(
@@ -1167,6 +1363,7 @@ class MainActivity : Activity() {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
         background = Ui.pressable(this@MainActivity, theme, UiDesign.RADIUS_TILE)
+        elevation = Ui.dp(this@MainActivity, UiDesign.ELEV_CARD).toFloat()
         setPadding(6, Ui.dp(this@MainActivity, 16), 6, Ui.dp(this@MainActivity, 12))
         layoutParams = GridLayout.LayoutParams().apply {
             width = 0
@@ -1175,7 +1372,13 @@ class MainActivity : Activity() {
                 Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 4))
         }
         addView(TextView(this@MainActivity).apply {
-            text = icon; textSize = 26f; gravity = Gravity.CENTER
+            text = icon; textSize = 24f; gravity = Gravity.CENTER
+            background = Ui.rounded(this@MainActivity, Ui.emberSoft(theme),
+                UiDesign.RADIUS_PILL)
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.dp(this@MainActivity, 52), Ui.dp(this@MainActivity, 52),
+            )
+            setPadding(0, Ui.dp(this@MainActivity, 10), 0, 0)
         })
         addView(TextView(this@MainActivity).apply {
             text = label; textSize = 12.5f; gravity = Gravity.CENTER; maxLines = 1
@@ -1221,6 +1424,88 @@ class MainActivity : Activity() {
         })
         column.addView(grid)
 
+        // Premium: privacy shield + data meter + smart tools.
+        val privacy = PrivacyScore.compute(settings)
+        column.addView(Ui.sectionHeader(this, "✨ Premium", theme))
+        column.addView(groupedCard(listOf(
+            Triple("🛡", "Privacy shield", "${privacy.score}/100 · ${privacy.grade}"),
+            Triple("⚡", "Data saver meter",
+                DataSaverMeter.label(settings.blockedCount, settings.dataSaver)),
+            Triple("🧹", "One-tap clean", "Cache only"),
+            Triple("📚", "Offline reading", "$reading saved"),
+            Triple("📖", "Novel reader", "Paste text"),
+            Triple("🔁", "Converter", "Units + currency"),
+            Triple("📋", "Clipboard", "${Prefs.clips(this).size} saved"),
+            Triple("📊", "Site usage", "Est. data"),
+            Triple("🕶", "Incognito", "Private tab"),
+        )) { i ->
+            when (i) {
+                0 -> showPrivacyShield()
+                1 -> {
+                    updateSettings(settings.copy(dataSaver = !settings.dataSaver))
+                    Toast.makeText(this,
+                        "Data saver ${if (settings.dataSaver) "ON" else "OFF"} · " +
+                            DataSaverMeter.label(settings.blockedCount, settings.dataSaver),
+                        Toast.LENGTH_LONG).show()
+                    showTools()
+                }
+                2 -> oneTapClean()
+                3 -> showReadingList()
+                4 -> promptNovelReader()
+                5 -> showConverter()
+                6 -> showClipboard()
+                7 -> showSiteStats()
+                8 -> openTab(BrowserTab.HOME_URL, incognito = true)
+            }
+        })
+
+        column.addView(Ui.sectionHeader(this, "🧰 Local tools", theme))
+        val priceCount = PriceTracker.decode(Prefs.localTool(this, "prices")).size
+        val expenses = ExpenseTracker.decode(Prefs.localTool(this, "expenses"))
+        val habits = HabitTracker.decode(Prefs.localTool(this, "habits"))
+        val today = HabitTracker.todayEpochDay()
+        column.addView(groupedCard(listOf(
+            Triple("🏷", "Price tracker", "$priceCount items"),
+            Triple("💼", "Job alerts", "Remote RSS"),
+            Triple("📈", "Crypto & forex", "Live"),
+            Triple("💸", "Expense tracker",
+                "₦${"%,.0f".format(ExpenseTracker.monthTotal(expenses, System.currentTimeMillis()))} this month"),
+            Triple("🔥", "Habit streaks",
+                habits.maxOfOrNull { it.streak(today) }?.let { "best $it days" } ?: "Start"),
+            Triple("🎨", "Accent theme", AccentThemes.byName(Prefs.accentName(this)).name),
+            Triple("↗", "Share Forge", "Invite"),
+        )) { i ->
+            when (i) {
+                0 -> showPriceTracker()
+                1 -> showJobAlerts()
+                2 -> showCryptoForex()
+                3 -> showExpenses()
+                4 -> showHabits()
+                5 -> showAccentThemes()
+                6 -> shareForge()
+            }
+        })
+        column.addView(Ui.sectionHeader(this, "🔜 Coming soon", theme))
+        column.addView(groupedCard(listOf(
+            Triple("☁", "Cloud sync", "Coming soon"),
+            Triple("🧩", "Extensions", "Coming soon"),
+            Triple("🤖", "AI chat", "Coming soon"),
+        )) { i ->
+            val msg = listOf(
+                "Cloud sync needs accounts + a server. Not faked — " +
+                    "your data stays on this phone until it ships properly.",
+                "Chrome extensions need a Chromium fork. On the roadmap, " +
+                    "not faked here.",
+                "AI chat needs a model provider + keys. Smart summary " +
+                    "already works on-device; full chat is coming soon.",
+            )[i]
+            AlertDialog.Builder(this)
+                .setTitle("🔜 Coming soon")
+                .setMessage(msg)
+                .setPositiveButton("Got it", null)
+                .show()
+        })
+
         column.addView(Ui.sectionHeader(this, "🧹 Junk clean", theme))
         column.addView(groupedCard(listOf(
             Triple("🗂", "Cached images & files", "Free space"),
@@ -1256,8 +1541,8 @@ class MainActivity : Activity() {
         val profile = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = Ui.card(this@MainActivity, theme, 24)
-            elevation = Ui.dp(this@MainActivity, 2).toFloat()
+            background = Ui.emberGradient(this@MainActivity, 24)
+            elevation = Ui.dp(this@MainActivity, UiDesign.ELEV_RAISED).toFloat()
             setPadding(Ui.dp(this@MainActivity, 18), Ui.dp(this@MainActivity, 18),
                 Ui.dp(this@MainActivity, 18), Ui.dp(this@MainActivity, 18))
         }
@@ -1272,7 +1557,7 @@ class MainActivity : Activity() {
             text = "Blxkhearted Xvn"
             textSize = 19f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setTextColor(Ui.text(theme))
+            setTextColor(Color.WHITE)
         })
         profileText.addView(TextView(this).apply {
             text = when {
@@ -1282,7 +1567,7 @@ class MainActivity : Activity() {
                 else -> "Free · downloads ${pass.progressLabel()}"
             }
             textSize = 13f
-            setTextColor(Ui.muted(theme))
+            setTextColor(Color.argb(235, 255, 255, 255))
         })
         profile.addView(profileText)
         Ui.fadeIn(profile)
@@ -1323,7 +1608,7 @@ class MainActivity : Activity() {
             Triple("🎨", "Appearance", settings.theme.label),
             Triple("🔐", "Privacy & data", ""),
             Triple("🧹", "Clear browsing data…", "Choose"),
-            Triple("ℹ", "About Forge Browser", "v0.3.6"),
+            Triple("ℹ", "About Forge Browser", "v0.3.7"),
         )) { i ->
             if (i == 3) showClearData()
             else startActivity(Intent(this, SettingsActivity::class.java))
@@ -1354,16 +1639,30 @@ class MainActivity : Activity() {
             setPadding(Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 6),
                 Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 2))
         }
-        header.addView(TextView(this).apply {
-            text = UiDesign.greeting(java.util.Calendar.getInstance()
-                .get(java.util.Calendar.HOUR_OF_DAY)) + " 🔥"
-            textSize = 19f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setTextColor(Ui.text(theme))
+        val greetBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
             )
+        }
+        greetBox.addView(TextView(this).apply {
+            text = PersonalGreeting.headline(java.util.Calendar.getInstance()
+                .get(java.util.Calendar.HOUR_OF_DAY))
+            textSize = 21f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(Ui.text(theme))
         })
+        greetBox.addView(TextView(this).apply {
+            text = PersonalGreeting.subtitle(
+                settings.blockedCount,
+                DownloadEngine.queue.all().count { it.state.isActive },
+                Stores.readingList(this@MainActivity).size,
+            )
+            textSize = 12.5f
+            setTextColor(Ui.muted(theme))
+            setPadding(0, Ui.dp(this@MainActivity, 2), 0, 0)
+        })
+        header.addView(greetBox)
         header.addView(TextView(this).apply {
             text = when {
                 Prefs.isPro(this@MainActivity) -> "★ Pro"
@@ -1406,8 +1705,9 @@ class MainActivity : Activity() {
                             Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 4))
                     }
                     addView(FrameLayout(this@MainActivity).apply {
-                        background = Ui.rounded(this@MainActivity, Ui.surface(theme),
-                            UiDesign.RADIUS_PILL, Ui.stroke(theme))
+                        background = Ui.surfaceGradient(this@MainActivity, theme,
+                            UiDesign.RADIUS_PILL)
+                        elevation = Ui.dp(this@MainActivity, UiDesign.ELEV_CARD).toFloat()
                         layoutParams = LinearLayout.LayoutParams(
                             Ui.dp(this@MainActivity, 56), Ui.dp(this@MainActivity, 56),
                         )
@@ -1492,16 +1792,22 @@ class MainActivity : Activity() {
                 )
                 addView(TextView(this@MainActivity).apply {
                     text = tabName
-                    textSize = 14.5f
+                    textSize = 13.5f
                     gravity = Gravity.CENTER
                     maxLines = 1
                     typeface = Typeface.create("sans-serif-medium",
                         if (selected) Typeface.BOLD else Typeface.NORMAL)
-                    setTextColor(if (selected) Ui.text(theme) else Ui.muted(theme))
+                    setTextColor(if (selected) Ui.ORANGE else Ui.muted(theme))
+                    if (selected) background = Ui.rounded(
+                        this@MainActivity, Ui.emberSoft(theme), UiDesign.RADIUS_PILL)
                     setPadding(2, Ui.dp(this@MainActivity, 8), 2, Ui.dp(this@MainActivity, 8))
                 })
                 addView(View(this@MainActivity).apply {
-                    setBackgroundColor(if (selected) Ui.ORANGE else Ui.stroke(theme))
+                    background = if (selected) {
+                        Ui.emberGradient(this@MainActivity, UiDesign.RADIUS_PILL)
+                    } else {
+                        Ui.rounded(this@MainActivity, Ui.stroke(theme), UiDesign.RADIUS_PILL)
+                    }
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         Ui.dp(this@MainActivity, if (selected) 3 else 1),
@@ -1653,7 +1959,7 @@ class MainActivity : Activity() {
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             Ui.dp(this@MainActivity, if (isVideo) 120 else 76),
                         ).apply { bottomMargin = Ui.dp(this@MainActivity, 10) }
-                        Ui.fadeIn(this, i)
+                        Ui.shimmer(this)
                     })
                 }
             }
@@ -1738,6 +2044,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = Ui.pressable(this@MainActivity, theme, UiDesign.RADIUS_TILE)
+            elevation = Ui.dp(this@MainActivity, UiDesign.ELEV_CARD).toFloat()
             setPadding(
                 Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 10),
                 Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 10),
@@ -1781,6 +2088,8 @@ class MainActivity : Activity() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = Ui.pressable(this@MainActivity, theme, UiDesign.RADIUS_TILE)
+            elevation = Ui.dp(this@MainActivity, UiDesign.ELEV_CARD).toFloat()
+            clipToOutline = true
             setPadding(Ui.dp(this@MainActivity, 8), Ui.dp(this@MainActivity, 8),
                 Ui.dp(this@MainActivity, 8), Ui.dp(this@MainActivity, 10))
             layoutParams = LinearLayout.LayoutParams(
@@ -1867,6 +2176,569 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // ---------- Local tools ----------
+
+    private fun fetchText(url: String): String? = runCatching {
+        val conn = (java.net.URL(url).openConnection()
+            as java.net.HttpURLConnection).apply {
+            connectTimeout = 8000; readTimeout = 8000
+            setRequestProperty("User-Agent", "ForgeBrowser/0.3 (Android)")
+        }
+        if (conn.responseCode in 200..299) {
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } else null
+    }.getOrNull()
+
+    private fun showPriceTracker() {
+        val items = PriceTracker.decode(Prefs.localTool(this, "prices"))
+        val labels = (listOf("➕ Add item to track") + items.map {
+            val hit = if (it.hitTarget) " 🎯" else ""
+            "🏷 ${it.name}$hit\nTarget ${it.targetPrice} · Last ${it.lastPrice}"
+        }).toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("🏷 Price tracker")
+            .setItems(labels) { _, which ->
+                if (which == 0) promptAddPrice(items)
+                else {
+                    val item = items[which - 1]
+                    AlertDialog.Builder(this)
+                        .setTitle(item.name)
+                        .setMessage(
+                            "Target: ${item.targetPrice}\nLast seen: ${item.lastPrice}\n" +
+                                "Open the page to check the live price, then update it here.",
+                        )
+                        .setPositiveButton("Open page") { _, _ -> loadShortcut(item.url) }
+                        .setNeutralButton("Update price") { _, _ ->
+                            promptUpdatePrice(items, which - 1)
+                        }
+                        .setNegativeButton("Remove") { _, _ ->
+                            Prefs.saveLocalTool(this, "prices",
+                                PriceTracker.encode(items - item))
+                            showPriceTracker()
+                        }
+                        .show()
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun promptAddPrice(items: List<PriceItem>) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val name = EditText(this).apply { hint = "Item name" }
+        val url = EditText(this).apply { hint = "Product URL" }
+        val target = EditText(this).apply {
+            hint = "Target price"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        box.addView(name); box.addView(url); box.addView(target)
+        AlertDialog.Builder(this)
+            .setTitle("🏷 Track a price")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                if (name.text.isBlank() || url.text.isBlank()) {
+                    Toast.makeText(this, "Name + URL needed", Toast.LENGTH_SHORT).show()
+                } else {
+                    Prefs.saveLocalTool(this, "prices", PriceTracker.encode(
+                        items + PriceItem(
+                            name.text.toString().trim(),
+                            resolveAddressInput(url.text.toString(), settings),
+                            target.text.toString().toDoubleOrNull() ?: 0.0,
+                        ),
+                    ))
+                    showPriceTracker()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun promptUpdatePrice(items: List<PriceItem>, index: Int) {
+        val input = EditText(this).apply {
+            hint = "Current price"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Update price")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val price = input.text.toString().toDoubleOrNull() ?: return@setPositiveButton
+                val updated = items.mapIndexed { i, item ->
+                    if (i == index) item.copy(
+                        lastPrice = price, checkedMs = System.currentTimeMillis())
+                    else item
+                }
+                Prefs.saveLocalTool(this, "prices", PriceTracker.encode(updated))
+                if (updated[index].hitTarget) {
+                    Toast.makeText(this, "🎯 Target price hit!", Toast.LENGTH_LONG).show()
+                }
+                showPriceTracker()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showJobAlerts() {
+        Toast.makeText(this, "Loading remote jobs…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val feeds = listOf(
+                "RemoteOK" to "https://remoteok.com/remote-jobs.rss",
+                "We Work Remotely" to
+                    "https://weworkremotely.com/categories/remote-programming-jobs.rss",
+            )
+            val jobs = mutableListOf<Pair<String, String>>()
+            for ((source, url) in feeds) {
+                val xml = fetchText(url) ?: continue
+                for (h in RssParser.parse(xml, 12)) {
+                    jobs += ("💼 ${h.title} · $source" to h.link)
+                }
+            }
+            runOnUiThread {
+                if (jobs.isEmpty()) {
+                    Toast.makeText(
+                        this, "Couldn't load jobs — check connection",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                } else {
+                    AlertDialog.Builder(this)
+                        .setTitle("💼 Remote job alerts")
+                        .setItems(jobs.map { it.first }.toTypedArray()) { _, which ->
+                            loadShortcut(jobs[which].second)
+                        }
+                        .setNegativeButton("Close", null)
+                        .show()
+                }
+            }
+        }.start()
+    }
+
+    private fun showCryptoForex() {
+        Toast.makeText(this, "Loading rates…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val lines = mutableListOf<String>()
+            // Crypto: CoinGecko public API (no key).
+            fetchText(
+                "https://api.coingecko.com/api/v3/simple/price" +
+                    "?ids=bitcoin,ethereum,solana&vs_currencies=usd",
+            )?.let { json ->
+                fun price(id: String): String? =
+                    Regex("\"$id\"\\s*:\\s*\\{\"usd\"\\s*:\\s*([0-9.]+)")
+                        .find(json)?.groupValues?.get(1)
+                price("bitcoin")?.let { lines += "₿ BTC  \$$it" }
+                price("ethereum")?.let { lines += "Ξ ETH  \$$it" }
+                price("solana")?.let { lines += "◎ SOL  \$$it" }
+            }
+            // Forex: open.er-api.com public rates (USD base).
+            fetchText("https://open.er-api.com/v6/latest/USD")?.let { json ->
+                fun rate(code: String): String? =
+                    Regex("\"$code\"\\s*:\\s*([0-9.]+)")
+                        .find(json)?.groupValues?.get(1)
+                rate("NGN")?.let { lines += "💵 USD/NGN  ₦$it" }
+                rate("EUR")?.let { lines += "💶 USD/EUR  €$it" }
+                rate("GBP")?.let { lines += "💷 USD/GBP  £$it" }
+            }
+            runOnUiThread {
+                AlertDialog.Builder(this)
+                    .setTitle("📈 Crypto & forex")
+                    .setMessage(
+                        if (lines.isEmpty()) {
+                            "Couldn't load rates — check connection and retry."
+                        } else {
+                            lines.joinToString("\n") +
+                                "\n\nLive public APIs (CoinGecko, ExchangeRate-API). " +
+                                "Not financial advice."
+                        },
+                    )
+                    .setPositiveButton("↻ Refresh") { _, _ -> showCryptoForex() }
+                    .setNegativeButton("Close", null)
+                    .show()
+            }
+        }.start()
+    }
+
+    private fun showExpenses() {
+        val items = ExpenseTracker.decode(Prefs.localTool(this, "expenses"))
+        val now = System.currentTimeMillis()
+        val summary = "This month: ₦${"%,.0f".format(
+            ExpenseTracker.monthTotal(items, now))} · " +
+            "All time: ₦${"%,.0f".format(ExpenseTracker.total(items))}\n" +
+            ExpenseTracker.byCategory(items).entries
+                .joinToString("\n") { "${it.key}: ₦${"%,.0f".format(it.value)}" }
+        val labels = (listOf("➕ Add expense") + items.takeLast(20).reversed().map {
+            "💸 ${it.label} · ₦${"%,.0f".format(it.amount)} · ${it.category}"
+        }).toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("💸 Expense tracker")
+            .setMessage(summary)
+            .setItems(labels) { _, which ->
+                if (which == 0) promptAddExpense(items)
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun promptAddExpense(items: List<Expense>) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val label = EditText(this).apply { hint = "What for?" }
+        val amount = EditText(this).apply {
+            hint = "Amount ₦"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        box.addView(label); box.addView(amount)
+        AlertDialog.Builder(this)
+            .setTitle("💸 Add expense")
+            .setView(box)
+            .setPositiveButton("Category →") { _, _ ->
+                val amt = amount.text.toString().toDoubleOrNull()
+                if (label.text.isBlank() || amt == null) {
+                    Toast.makeText(this, "Label + amount needed", Toast.LENGTH_SHORT).show()
+                } else {
+                    AlertDialog.Builder(this)
+                        .setTitle("Category")
+                        .setItems(ExpenseTracker.CATEGORIES.toTypedArray()) { _, which ->
+                            Prefs.saveLocalTool(this, "expenses",
+                                ExpenseTracker.encode(items + Expense(
+                                    label.text.toString().trim(), amt,
+                                    ExpenseTracker.CATEGORIES[which],
+                                    System.currentTimeMillis(),
+                                )))
+                            showExpenses()
+                        }
+                        .show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showHabits() {
+        val habits = HabitTracker.decode(Prefs.localTool(this, "habits"))
+        val today = HabitTracker.todayEpochDay()
+        val labels = (listOf("➕ New habit") + habits.map {
+            val done = if (it.checkedOn(today)) "✓" else "○"
+            "$done ${it.name} · 🔥 ${it.streak(today)} day streak"
+        }).toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("🔥 Habit streaks (tap to check in)")
+            .setItems(labels) { _, which ->
+                if (which == 0) {
+                    val input = EditText(this).apply { hint = "Habit name" }
+                    AlertDialog.Builder(this)
+                        .setTitle("New habit")
+                        .setView(input)
+                        .setPositiveButton("Save") { _, _ ->
+                            if (input.text.isNotBlank()) {
+                                Prefs.saveLocalTool(this, "habits",
+                                    HabitTracker.encode(
+                                        habits + Habit(input.text.toString().trim())))
+                                showHabits()
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                } else {
+                    val updated = habits.mapIndexed { i, h ->
+                        if (i == which - 1) h.toggle(today) else h
+                    }
+                    Prefs.saveLocalTool(this, "habits", HabitTracker.encode(updated))
+                    showHabits()
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showAccentThemes() {
+        AlertDialog.Builder(this)
+            .setTitle("🎨 Accent theme")
+            .setItems(AccentThemes.ALL.map { it.name }.toTypedArray()) { _, which ->
+                val accent = AccentThemes.ALL[which]
+                Prefs.saveAccentName(this, accent.name)
+                Ui.ORANGE = accent.start; Ui.AMBER = accent.end
+                Toast.makeText(this, "${accent.name} applied", Toast.LENGTH_SHORT).show()
+                recreate()
+            }
+            .show()
+    }
+
+    private fun shareForge() {
+        // Honest invite: no referral rewards program exists yet.
+        shareText(
+            "🔥 Forge Browser — download videos, save WhatsApp statuses, " +
+                "block ads, browse fast on any phone.\n" +
+                "Get it: https://xanforge.github.io/forge-browser.html",
+        )
+    }
+
+    // ---------- Premium helpers ----------
+
+    private fun showPrivacyShield() {
+        val r = PrivacyScore.compute(settings)
+        AlertDialog.Builder(this)
+            .setTitle("🛡 Privacy shield ${r.score}/100")
+            .setMessage(
+                "${r.grade}\n\n" +
+                    "Ad blocker: ${if (settings.adBlockEnabled) "on" else "off"} · " +
+                    "${settings.blockedCount} blocked total\n" +
+                    "Safe browsing: ${if (settings.safeBrowsing) "on" else "off"}\n" +
+                    "Popups: ${if (settings.popupsBlocked) "blocked" else "allowed"}\n" +
+                    "Do Not Track: ${if (settings.doNotTrack) "on" else "off"}" +
+                    if (r.tips.isEmpty()) "" else
+                        "\n\nTo improve:\n" + r.tips.joinToString("\n") { "• $it" },
+            )
+            .setPositiveButton("Settings") { _, _ ->
+                startActivity(Intent(this, SettingsActivity::class.java))
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    /** One-tap clean: cache only — history/cookies need the picker. */
+    private fun oneTapClean() {
+        Thread {
+            var freed = 0L
+            fun clearDir(dir: File?) {
+                dir?.listFiles()?.forEach { f ->
+                    freed += if (f.isDirectory) {
+                        f.walkBottomUp().sumOf { it.length() }
+                    } else f.length()
+                    f.deleteRecursively()
+                }
+            }
+            clearDir(cacheDir)
+            clearDir(externalCacheDir)
+            runOnUiThread {
+                tabs.forEach { it.webView?.clearCache(true) }
+                Toast.makeText(
+                    this,
+                    "🧹 Cleaned ≈${formatBytes(freed)} cache. " +
+                        "History/cookies untouched — use Clear data to choose.",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }.start()
+    }
+
+    private fun promptNovelReader() {
+        val input = EditText(this).apply {
+            hint = "Paste novel / article text…"
+            minLines = 6
+        }
+        AlertDialog.Builder(this)
+            .setTitle("📖 Novel reader")
+            .setView(input)
+            .setPositiveButton("Read") { _, _ ->
+                val body = ReaderText.clean(input.text.toString())
+                if (body.length < 50) {
+                    Toast.makeText(this, "Paste more text first", Toast.LENGTH_SHORT).show()
+                } else {
+                    startActivity(
+                        Intent(this, ReaderActivity::class.java)
+                            .putExtra(ReaderActivity.EXTRA_TITLE, "Novel")
+                            .putExtra(ReaderActivity.EXTRA_BODY, body),
+                    )
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showConverter() {
+        val kinds = Converter.Kind.entries
+        AlertDialog.Builder(this)
+            .setTitle("🔁 Converter")
+            .setItems(kinds.map { it.label }.toTypedArray() +
+                arrayOf("Currency (your rate)")) { _, which ->
+                if (which < kinds.size) promptConvert(kinds[which])
+                else promptCurrency()
+            }
+            .show()
+    }
+
+    private fun promptConvert(kind: Converter.Kind) {
+        val units = Converter.units(kind)
+        val input = EditText(this).apply {
+            hint = "Value in ${units.first()}"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or
+                android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+        }
+        AlertDialog.Builder(this)
+            .setTitle("🔁 ${kind.label} (${units.first()} → …)")
+            .setView(input)
+            .setPositiveButton("Convert") { _, _ ->
+                val value = input.text.toString().toDoubleOrNull()
+                if (value == null) {
+                    Toast.makeText(this, "Enter a number", Toast.LENGTH_SHORT).show()
+                } else {
+                    val lines = units.drop(1).mapNotNull { to ->
+                        Converter.convert(kind, value, units.first(), to)
+                            ?.let { "$value ${units.first()} = ${"%.4g".format(it)} $to" }
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle("🔁 ${kind.label}")
+                        .setMessage(lines.joinToString("\n"))
+                        .setPositiveButton("Done", null)
+                        .show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun promptCurrency() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val amount = EditText(this).apply {
+            hint = "Amount (e.g. USD)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        val rate = EditText(this).apply {
+            hint = "Your rate (e.g. ₦ per $1) — no fake live rates"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        box.addView(amount); box.addView(rate)
+        AlertDialog.Builder(this)
+            .setTitle("💱 Currency converter")
+            .setView(box)
+            .setPositiveButton("Convert") { _, _ ->
+                val a = amount.text.toString().toDoubleOrNull()
+                val r = rate.text.toString().toDoubleOrNull()
+                if (a == null || r == null) {
+                    Toast.makeText(this, "Enter amount + rate", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(
+                        this, "≈ ${"%,.2f".format(Converter.currency(a, r))}",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showClipboard() {
+        val cm = getSystemService(android.content.ClipboardManager::class.java)
+        val current = cm?.primaryClip?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+        val clips = Prefs.clips(this)
+        val items = (listOf("➕ Save current clipboard") +
+            clips.map { "📋 " + it.take(60) }).toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("📋 Clipboard (manual saves only)")
+            .setItems(items) { _, which ->
+                if (which == 0) {
+                    if (current.isBlank()) {
+                        Toast.makeText(this, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Prefs.saveClips(this,
+                            (listOf(current.replace("\n", " ")) + clips).distinct())
+                        Toast.makeText(this, "Saved clip", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    cm?.setPrimaryClip(
+                        android.content.ClipData.newPlainText("Forge", clips[which - 1]))
+                    Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showSiteStats() {
+        val visits = Prefs.siteVisits(this).entries
+            .sortedByDescending { it.value }.take(15)
+        val body = if (visits.isEmpty()) {
+            "Browse a few sites first — Forge counts visits per site."
+        } else {
+            visits.joinToString("\n") { (host, count) ->
+                "$host · $count visits · ≈${formatBytes(SiteStats.estimatedBytes(count))}"
+            } + "\n\nEstimate only (≈1.8 MB/page). Android does not expose " +
+                "exact per-site data/battery to browsers, so Forge does not fake it."
+        }
+        AlertDialog.Builder(this)
+            .setTitle("📊 Site usage (estimate)")
+            .setMessage(body)
+            .setPositiveButton("Done", null)
+            .show()
+    }
+
+    /** On-device extractive summary of the current page. */
+    private fun summarizePage() {
+        val webView = activeTab.webView
+        if (webView == null || activeTab.isHome) {
+            Toast.makeText(this, "Open an article first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        webView.evaluateJavascript(ReaderText.EXTRACT_JS) { result ->
+            val raw = runCatching {
+                JSONTokener(result).nextValue() as? String
+            }.getOrNull().orEmpty()
+            val body = ReaderText.clean(raw.split("\n@@FORGE@@\n", limit = 2)
+                .getOrElse(1) { "" })
+            val points = Summarizer.summarize(body)
+            AlertDialog.Builder(this)
+                .setTitle("✨ Smart summary (on-device)")
+                .setMessage(
+                    if (points.isEmpty()) "No readable article found on this page."
+                    else points.joinToString("\n\n") { "• $it" } +
+                        "\n\nExtractive summary computed on your phone — no cloud AI.",
+                )
+                .setPositiveButton("Copy") { _, _ ->
+                    copyText(points.joinToString("\n"))
+                }
+                .setNegativeButton("Close", null)
+                .show()
+        }
+    }
+
+    /** Split tabs: active + next tab side by side (toggle). */
+    private fun toggleSplitTabs() {
+        if (splitMode) {
+            splitMode = false
+            switchToTab(activeTabIndex)
+            Toast.makeText(this, "Split off", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (tabs.size < 2) {
+            Toast.makeText(this, "Open a second tab first", Toast.LENGTH_LONG).show()
+            return
+        }
+        val otherIndex = (activeTabIndex + 1) % tabs.size
+        val other = tabs[otherIndex]
+        val otherWeb = other.webView ?: createWebView(other).also { other.webView = it; if (it.url == null && !other.isHome) it.loadUrl(other.url) }
+        hideHome(); hideLoading()
+        webContainer.removeAllViews()
+        val split = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+        val activeWeb = activeTab.webView ?: createWebView(activeTab).also { activeTab.webView = it }
+        (activeWeb.parent as? ViewGroup)?.removeView(activeWeb)
+        (otherWeb.parent as? ViewGroup)?.removeView(otherWeb)
+        split.addView(activeWeb, LinearLayout.LayoutParams(0,
+            ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        split.addView(View(this).apply {
+            setBackgroundColor(Ui.ORANGE)
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 2),
+                ViewGroup.LayoutParams.MATCH_PARENT)
+        })
+        split.addView(otherWeb, LinearLayout.LayoutParams(0,
+            ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        webContainer.addView(split)
+        splitMode = true
+        attachFab()
+        Toast.makeText(this, "⧉ Split tabs — tap again in menu to exit",
+            Toast.LENGTH_LONG).show()
+    }
+
     // ---------- Menu (Chrome + Phoenix + Titanium controls) ----------
 
     private fun showMenu() {
@@ -1890,10 +2762,14 @@ class MainActivity : Activity() {
             "⧉ Duplicate tab",
             "🔍 Find in page",
             "📖 Reader mode",
+            "✨ Smart summary (on-device)",
+            "⧉ Split tabs",
+            "🛡 Privacy shield",
             "🌐 Translate page",
             "↗ Share page",
             "🔳 Share via QR code",
             "📸 Screenshot page",
+            "✏️ Screenshot + annotate",
             "🎤 Voice search",
             "🖨 Print / Save as PDF",
             "📺 Picture-in-picture video",
@@ -1934,10 +2810,14 @@ class MainActivity : Activity() {
                         findInput.requestFocus()
                     }
                     "📖 Reader mode" -> openReader()
+                    "✨ Smart summary (on-device)" -> summarizePage()
+                    "⧉ Split tabs" -> toggleSplitTabs()
+                    "🛡 Privacy shield" -> showPrivacyShield()
                     "🌐 Translate page" -> translatePage(url)
                     "↗ Share page" -> shareText(url)
                     "🔳 Share via QR code" -> shareViaQr(url)
                     "📸 Screenshot page" -> screenshotPage()
+                    "✏️ Screenshot + annotate" -> screenshotPage(annotate = true)
                     "🎤 Voice search" -> startVoiceSearch()
                     "🖨 Print / Save as PDF" -> printPage()
                     "📺 Picture-in-picture video" -> enterPip()
@@ -2389,7 +3269,7 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun screenshotPage() {
+    private fun screenshotPage(annotate: Boolean = false) {
         val webView = activeTab.webView
         if (webView == null || activeTab.isHome || webView.width == 0) {
             Toast.makeText(this, "Open a page first", Toast.LENGTH_SHORT).show()
@@ -2400,6 +3280,13 @@ class MainActivity : Activity() {
         val name = "forge-screenshot-${System.currentTimeMillis()}.png"
         val file = File(DownloadEngine.downloadDirFor(this), name)
         FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        if (annotate) {
+            startActivity(
+                Intent(this, AnnotateActivity::class.java)
+                    .putExtra(AnnotateActivity.EXTRA_FILE, name),
+            )
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle("📸 Screenshot saved")
             .setMessage(name)
@@ -2952,6 +3839,8 @@ class MainActivity : Activity() {
                                 HistoryEntry(url, title, System.currentTimeMillis()),
                             )
                             Stores.saveHistory(this@MainActivity, entries)
+                            Prefs.bumpSiteVisit(
+                                this@MainActivity, AdBlock.hostOf(url))
                         }
                     }.start()
                 }

@@ -29,6 +29,8 @@ import com.xanforge.forgebrowser.core.SiteSettings
 import com.xanforge.forgebrowser.core.SiteSettingsRules
 import com.xanforge.forgebrowser.core.SpeedDial
 import com.xanforge.forgebrowser.core.StoreCodec
+import com.xanforge.forgebrowser.core.DynamicTheme
+import com.xanforge.forgebrowser.core.SiteStats
 import com.xanforge.forgebrowser.core.UiDesign
 import java.io.File
 
@@ -102,8 +104,18 @@ object Prefs {
         ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).getString("status_tree", null)
 
     fun saveStatusTreeUri(ctx: Context, uri: String) {
-        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
-            .putString("status_tree", uri).apply()
+        val p = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+        val all = (p.getStringSet("status_trees", emptySet()) ?: emptySet()) + uri
+        p.edit().putString("status_tree", uri)
+            .putStringSet("status_trees", all).apply()
+    }
+
+    /** All remembered .Statuses folders (WhatsApp + Business …). */
+    fun statusTreeUris(ctx: Context): List<String> {
+        val p = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+        val set = p.getStringSet("status_trees", emptySet()) ?: emptySet()
+        val single = p.getString("status_tree", null)
+        return (set + listOfNotNull(single)).distinct()
     }
 
     fun filesTreeUri(ctx: Context): String? =
@@ -112,6 +124,54 @@ object Prefs {
     fun saveFilesTreeUri(ctx: Context, uri: String) {
         ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
             .putString("files_tree", uri).apply()
+    }
+
+    // ---- PIN / app lock (hash only) ----
+    fun pinHash(ctx: Context): String? =
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).getString("pin_hash", null)
+    fun pinSalt(ctx: Context): String =
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).getString("pin_salt", "forge") ?: "forge"
+    fun savePin(ctx: Context, hash: String?, salt: String) {
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
+            .putString("pin_hash", hash).putString("pin_salt", salt).apply()
+    }
+
+    // ---- Clipboard history (manual saves only) ----
+    fun clips(ctx: Context): List<String> =
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+            .getString("clips", "").orEmpty().lines().filter { it.isNotBlank() }
+    fun saveClips(ctx: Context, clips: List<String>) {
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
+            .putString("clips", clips.take(30).joinToString("\n")).apply()
+    }
+
+    // ---- Per-site visit counts (data/battery estimate base) ----
+    fun siteVisits(ctx: Context): Map<String, Int> = SiteStats.decode(
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+            .getString("site_visits", "").orEmpty(),
+    )
+    fun bumpSiteVisit(ctx: Context, host: String) {
+        if (host.isBlank()) return
+        val counts = siteVisits(ctx).toMutableMap()
+        counts[host] = (counts[host] ?: 0) + 1
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
+            .putString("site_visits", SiteStats.encode(counts)).apply()
+    }
+
+    // ---- Local tools (price/expense/habit raw codecs) ----
+    fun localTool(ctx: Context, key: String): String =
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+            .getString("tool_$key", "").orEmpty()
+    fun saveLocalTool(ctx: Context, key: String, raw: String) {
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
+            .putString("tool_$key", raw).apply()
+    }
+    fun accentName(ctx: Context): String? =
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+            .getString("accent", null)
+    fun saveAccentName(ctx: Context, name: String) {
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
+            .putString("accent", name).apply()
     }
 
     // ---- Monetization entitlement (v0.3.1 AdMob) ----
@@ -260,10 +320,14 @@ object Stores {
  *  press + fade motion, designed empty states. Tokens live in
  *  core/UiDesign so dark/light cannot drift apart. */
 object Ui {
-    val ORANGE: Int = UiDesign.EMBER_START
-    val AMBER: Int = UiDesign.EMBER_END
+    // Accent theme (mutable; set from Prefs on launch).
+    var ORANGE: Int = UiDesign.EMBER_START
+    var AMBER: Int = UiDesign.EMBER_END
 
-    private fun dark(theme: AppTheme) = theme == AppTheme.FORGE_DARK
+    fun isDark(theme: AppTheme): Boolean = DynamicTheme.resolve(
+        theme, java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),
+    ) == AppTheme.FORGE_DARK
+    private fun dark(theme: AppTheme) = isDark(theme)
     fun bg(theme: AppTheme): Int = UiDesign.bg(dark(theme))
     fun surface(theme: AppTheme): Int = UiDesign.surface(dark(theme))
     fun raised(theme: AppTheme): Int = UiDesign.raised(dark(theme))
@@ -296,8 +360,48 @@ object Ui {
             cornerRadius = dp(ctx, radiusDp).toFloat()
         }
 
+    /** Premium layered surface: subtle top-light gradient + hairline. */
+    fun surfaceGradient(ctx: Context, theme: AppTheme, radiusDp: Int): GradientDrawable =
+        GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(raised(theme), surface(theme)),
+        ).apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(ctx, radiusDp).toFloat()
+            setStroke(maxOf(1, dp(ctx, 1)), stroke(theme))
+        }
+
+    /** Full-page ambient gradient (warm ember tint fading down). */
+    fun pageGradient(theme: AppTheme): GradientDrawable =
+        GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(UiDesign.bgGradientEnd(dark(theme)), bg(theme)),
+        ).apply { shape = GradientDrawable.RECTANGLE }
+
+    fun glass(ctx: Context, theme: AppTheme, radiusDp: Int): GradientDrawable =
+        rounded(ctx, UiDesign.glass(dark(theme)), radiusDp, stroke(theme))
+
     fun card(ctx: Context, theme: AppTheme, radiusDp: Int = UiDesign.RADIUS_CARD): GradientDrawable =
-        rounded(ctx, surface(theme), radiusDp, stroke(theme))
+        surfaceGradient(ctx, theme, radiusDp)
+
+    /** Small premium chip (status / filter / pass). */
+    fun chip(ctx: Context, text: String, theme: AppTheme, selected: Boolean = false): TextView =
+        TextView(ctx).apply {
+            this.text = text
+            textSize = 13f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            if (selected) {
+                setTextColor(Color.WHITE)
+                background = emberGradient(ctx, UiDesign.RADIUS_PILL)
+                elevation = dp(ctx, 3).toFloat()
+            } else {
+                setTextColor(text(theme))
+                background = glass(ctx, theme, UiDesign.RADIUS_PILL)
+            }
+            setPadding(dp(ctx, 16), dp(ctx, 9), dp(ctx, 16), dp(ctx, 9))
+            addPressScale(this)
+        }
 
     /** Card background + ripple press feedback. */
     fun pressable(ctx: Context, theme: AppTheme, radiusDp: Int = UiDesign.RADIUS_CARD): RippleDrawable =
@@ -313,9 +417,14 @@ object Ui {
     fun addPressScale(view: View) {
         view.setOnTouchListener { v, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> v.animate()
+                MotionEvent.ACTION_DOWN -> {
+                    v.performHapticFeedback(
+                        android.view.HapticFeedbackConstants.KEYBOARD_TAP,
+                    )
+                    v.animate()
                     .scaleX(UiDesign.PRESS_SCALE).scaleY(UiDesign.PRESS_SCALE)
                     .setDuration(UiDesign.ANIM_PRESS_MS).start()
+                }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate()
                     .scaleX(1f).scaleY(1f)
                     .setDuration(UiDesign.ANIM_PRESS_MS).start()
@@ -329,8 +438,34 @@ object Ui {
         view.alpha = 0f
         view.translationY = 18f
         view.animate().alpha(1f).translationY(0f)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f))
             .setStartDelay(UiDesign.staggerDelayMs(index))
             .setDuration(UiDesign.ANIM_FADE_MS).start()
+    }
+
+    /** Springy entrance: scale + fade with overshoot. */
+    fun springIn(view: View, index: Int = 0) {
+        view.alpha = 0f
+        view.scaleX = 0.92f; view.scaleY = 0.92f
+        view.translationY = 24f
+        view.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
+            .setInterpolator(android.view.animation.OvershootInterpolator(1.4f))
+            .setStartDelay(UiDesign.staggerDelayMs(index))
+            .setDuration(340L).start()
+    }
+
+    /** Skeleton shimmer: gentle alpha pulse until content replaces it. */
+    fun shimmer(view: View) {
+        view.alpha = 0.45f
+        view.animate().alpha(0.85f).setDuration(650L)
+            .setInterpolator(android.view.animation.AccelerateDecelerateInterpolator())
+            .withEndAction {
+                if (view.parent != null) {
+                    view.animate().alpha(0.45f).setDuration(650L)
+                        .withEndAction { if (view.parent != null) shimmer(view) }
+                        .start()
+                }
+            }.start()
     }
 
     fun label(ctx: Context, text: String, theme: AppTheme, size: Float = 16f): TextView =
@@ -406,11 +541,17 @@ object Ui {
         setPadding(dp(ctx, 16), dp(ctx, 8), dp(ctx, 16), dp(ctx, 8))
         if (primary) {
             setTextColor(Color.WHITE)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             background = emberGradient(ctx, UiDesign.RADIUS_PILL)
-            elevation = dp(ctx, 3).toFloat()
+            elevation = dp(ctx, UiDesign.ELEV_RAISED).toFloat()
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                outlineSpotShadowColor = ORANGE
+                outlineAmbientShadowColor = ORANGE
+            }
         } else if (theme != null) {
             setTextColor(text(theme))
             background = pressable(ctx, theme, UiDesign.RADIUS_PILL)
+            elevation = dp(ctx, 1).toFloat()
         }
         addPressScale(this)
         setOnClickListener { onClick() }
@@ -426,6 +567,7 @@ object Ui {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             background = card(ctx, theme)
+            elevation = dp(ctx, UiDesign.ELEV_CARD).toFloat()
             setPadding(dp(ctx, 24), dp(ctx, 28), dp(ctx, 24), dp(ctx, 28))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -461,7 +603,7 @@ object Ui {
     fun column(ctx: Context, theme: AppTheme): LinearLayout =
         LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bg(theme))
+            background = pageGradient(theme)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,

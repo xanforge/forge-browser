@@ -1,6 +1,7 @@
 package com.xanforge.forgebrowser
 
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
@@ -55,6 +56,27 @@ class PlayerActivity : Activity() {
         })
         controls.addView(Ui.button(this, "⏩ 10s", settings.theme) {
             videoView.seekTo(videoView.currentPosition + 10_000)
+        })
+        controls.addView(Ui.button(this, "🎵 Background", settings.theme) {
+            val uri = uriString?.let { android.net.Uri.parse(it) }
+                ?: fileName?.let {
+                    android.net.Uri.fromFile(
+                        File(DownloadEngine.downloadDirFor(this), File(it).name))
+                }
+            if (uri == null) {
+                Toast.makeText(this, "Nothing to play", Toast.LENGTH_SHORT).show()
+            } else {
+                val intent = Intent(this, MusicService::class.java)
+                    .setAction(MusicService.ACTION_PLAY)
+                    .putExtra(MusicService.EXTRA_URI, uri.toString())
+                    .putExtra(MusicService.EXTRA_TITLE, fileName ?: "Forge Music")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    startForegroundService(intent)
+                } else startService(intent)
+                Toast.makeText(this, "🎵 Playing in background", Toast.LENGTH_SHORT).show()
+                finish()
+            }
         })
         controls.addView(Ui.button(this, "⛶ Fullscreen", settings.theme) {
             requestedOrientation =

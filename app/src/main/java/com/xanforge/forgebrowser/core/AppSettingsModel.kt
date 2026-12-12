@@ -10,7 +10,7 @@ enum class SearchEngine(val label: String, val searchUrl: String, val homeUrl: S
     BRAVE("Brave", "https://search.brave.com/search?q=", "https://search.brave.com/"),
 }
 
-enum class AppTheme(val label: String) { FORGE_DARK("Forge dark"), LIGHT("Light") }
+enum class AppTheme(val label: String) { FORGE_DARK("Forge dark"), LIGHT("Light"), AUTO("Auto (day/night)") }
 
 /**
  * All user settings in one pure model. The Android layer maps this to

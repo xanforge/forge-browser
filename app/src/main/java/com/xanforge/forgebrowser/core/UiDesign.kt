@@ -6,24 +6,32 @@ package com.xanforge.forgebrowser.core
  * drawables; keeping numbers here prevents dark/light drift.
  */
 object UiDesign {
-    // Brand gradient (forge ember): deep orange -> amber.
+    // Brand gradient (forge ember): deep orange -> amber -> gold.
     const val EMBER_START = 0xFFE65100.toInt()
-    const val EMBER_END = 0xFFFF8F00.toInt()
+    const val EMBER_MID = 0xFFFF7A00.toInt()
+    const val EMBER_END = 0xFFFFB300.toInt()
     const val EMBER_SOFT_DARK = 0xFF3A2417.toInt()
     const val EMBER_SOFT_LIGHT = 0xFFFFE8D6.toInt()
+    const val SUCCESS = 0xFF2ECC71.toInt()
+    const val WHATSAPP_GREEN = 0xFF25D366.toInt()
 
-    // Dark theme: warm near-black, layered surfaces.
-    const val DARK_BG = 0xFF121216.toInt()
-    const val DARK_SURFACE = 0xFF1E1E26.toInt()
-    const val DARK_SURFACE_RAISED = 0xFF282834.toInt()
-    const val DARK_STROKE = 0xFF343442.toInt()
-    const val DARK_TEXT = 0xFFF5F2EE.toInt()
-    const val DARK_MUTED = 0xFFA8A4B3.toInt()
+    // Dark theme (premium): deep charcoal with a warm ember tint,
+    // layered glass surfaces, hairline strokes that catch light.
+    const val DARK_BG = 0xFF0D0D12.toInt()
+    const val DARK_BG_GRADIENT_END = 0xFF17131F.toInt()
+    const val DARK_SURFACE = 0xFF1B1B24.toInt()
+    const val DARK_SURFACE_RAISED = 0xFF262633.toInt()
+    const val DARK_GLASS = 0xE6222230.toInt()
+    const val DARK_STROKE = 0xFF37374A.toInt()
+    const val DARK_TEXT = 0xFFF7F3EC.toInt()
+    const val DARK_MUTED = 0xFFABA6BA.toInt()
 
     // Light theme: warm paper, white cards, soft stroke.
     const val LIGHT_BG = 0xFFF6F3EF.toInt()
+    const val LIGHT_BG_GRADIENT_END = 0xFFFFEFE0.toInt()
     const val LIGHT_SURFACE = 0xFFFFFFFF.toInt()
     const val LIGHT_SURFACE_RAISED = 0xFFFFFFFF.toInt()
+    const val LIGHT_GLASS = 0xE6FFFFFF.toInt()
     const val LIGHT_STROKE = 0xFFE4DDD3.toInt()
     const val LIGHT_TEXT = 0xFF1D1A17.toInt()
     const val LIGHT_MUTED = 0xFF6E675E.toInt()
@@ -32,15 +40,23 @@ object UiDesign {
     const val INCOGNITO_SURFACE = 0xFF322657.toInt()
 
     // Shape / spacing scale (dp).
-    const val RADIUS_CARD = 20
-    const val RADIUS_TILE = 18
+    const val RADIUS_CARD = 24
+    const val RADIUS_TILE = 20
     const val RADIUS_PILL = 999
     const val RADIUS_CHIP = 14
     const val SPACE_PAGE = 16
     const val SPACE_SECTION = 22
-    const val BOTTOM_BAR_HEIGHT = 60
-    const val OMNIBOX_HEIGHT = 48
-    const val TILE_ICON = 54
+    const val BOTTOM_BAR_HEIGHT = 64
+    const val OMNIBOX_HEIGHT = 50
+    const val TILE_ICON = 56
+    // Premium elevation scale (dp) + type scale (sp).
+    const val ELEV_CARD = 2
+    const val ELEV_RAISED = 5
+    const val ELEV_FLOATING = 10
+    const val TYPE_DISPLAY = 26f
+    const val TYPE_TITLE = 19f
+    const val TYPE_BODY = 15f
+    const val TYPE_CAPTION = 12.5f
 
     // Motion (ms): short, low-RAM friendly, no infinite animations.
     const val ANIM_FADE_MS = 220L
@@ -57,6 +73,9 @@ object UiDesign {
     fun muted(dark: Boolean) = if (dark) DARK_MUTED else LIGHT_MUTED
     fun emberSoft(dark: Boolean) =
         if (dark) EMBER_SOFT_DARK else EMBER_SOFT_LIGHT
+    fun bgGradientEnd(dark: Boolean) =
+        if (dark) DARK_BG_GRADIENT_END else LIGHT_BG_GRADIENT_END
+    fun glass(dark: Boolean) = if (dark) DARK_GLASS else LIGHT_GLASS
 
     /** Time-aware home greeting; hour is 0..23 local time. */
     fun greeting(hour: Int): String = when (hour.coerceIn(0, 23)) {

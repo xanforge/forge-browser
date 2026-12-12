@@ -30,6 +30,8 @@ object FeedSources {
         "TechCabal" to "https://techcabal.com/feed/",
         "BBC Africa" to "https://feeds.bbci.co.uk/news/world/africa/rss.xml",
         "Al Jazeera" to "https://www.aljazeera.com/xml/rss/all.xml",
+        // Football scores/news RSS (public BBC Sport feed).
+        "BBC Football" to "https://feeds.bbci.co.uk/sport/football/rss.xml",
     )
 
     /**

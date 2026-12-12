@@ -211,6 +211,25 @@ class SettingsActivity : Activity() {
             })
         }
 
+        section("App lock")
+        val pinSet = Prefs.pinHash(this) != null
+        column.addView(Ui.smallLabel(
+            this,
+            if (pinSet) "🔒 PIN lock is ON. Forge asks for your PIN on open."
+            else "Set a 4–8 digit PIN to lock Forge on open. Only a hash is stored.",
+            theme,
+        ))
+        column.addView(Ui.button(
+            this, if (pinSet) "🔑 Change PIN" else "🔑 Set PIN", theme,
+        ) { promptPin() })
+        if (pinSet) {
+            column.addView(Ui.button(this, "🔓 Remove PIN", theme) {
+                Prefs.savePin(this, null, Prefs.pinSalt(this))
+                Toast.makeText(this, "PIN removed", Toast.LENGTH_SHORT).show()
+                render()
+            })
+        }
+
         section("Data")
         column.addView(Ui.smallLabel(
             this,
@@ -254,7 +273,7 @@ class SettingsActivity : Activity() {
         section("About")
         column.addView(Ui.smallLabel(
             this,
-            "Forge Browser 0.3.6 by XanForge. AdMob ads + Chrome-parity pack + Phoenix-style downloader + " +
+            "Forge Browser 0.3.7 by XanForge. AdMob ads + Chrome-parity pack + Phoenix-style downloader + " +
                 "status saver, Titanium-style privacy/reader controls. " +
                 "Chrome extensions need a Chromium fork and are on the roadmap, " +
                 "not faked here. YouTube/DRM downloads are not offered " +
@@ -266,5 +285,33 @@ class SettingsActivity : Activity() {
             setBackgroundColor(Ui.bg(theme))
             addView(column)
         })
+    }
+
+    private fun promptPin() {
+        val input = android.widget.EditText(this).apply {
+            hint = "4–8 digit PIN"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        }
+        AlertDialog.Builder(this)
+            .setTitle("🔑 Set PIN")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val pin = input.text.toString().trim()
+                if (!com.xanforge.forgebrowser.core.PinLock.isValidPin(pin)) {
+                    Toast.makeText(this, "PIN must be 4–8 digits", Toast.LENGTH_LONG).show()
+                } else {
+                    val salt = System.currentTimeMillis().toString()
+                    Prefs.savePin(
+                        this,
+                        com.xanforge.forgebrowser.core.PinLock.hash(pin, salt),
+                        salt,
+                    )
+                    Toast.makeText(this, "🔒 PIN lock on", Toast.LENGTH_SHORT).show()
+                    render()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 }
