@@ -219,10 +219,37 @@ class SettingsActivity : Activity() {
             Toast.makeText(this, "Cookies & site data cleared", Toast.LENGTH_SHORT).show()
         })
 
+        section("Diagnostics")
+        val crashCount = CrashLog.count(this)
+        val lastCrash = CrashLog.last(this)
+        column.addView(Ui.smallLabel(
+            this,
+            if (lastCrash == null) {
+                "No crashes recorded. If Forge ever force-stops, the " +
+                    "details will appear here so they can be reported."
+            } else {
+                "$crashCount crash(es) recorded. Last crash:\n\n$lastCrash"
+            },
+            theme,
+        ))
+        if (lastCrash != null) {
+            column.addView(Ui.button(this, "📋 Copy crash log") {
+                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                cm?.setPrimaryClip(
+                    android.content.ClipData.newPlainText("Forge crash log", lastCrash),
+                )
+                Toast.makeText(this, "Crash log copied", Toast.LENGTH_SHORT).show()
+            })
+            column.addView(Ui.button(this, "🧹 Clear crash log") {
+                CrashLog.clear(this)
+                render()
+            })
+        }
+
         section("About")
         column.addView(Ui.smallLabel(
             this,
-            "Forge Browser 0.3.1 by XanForge. AdMob ads + Chrome-parity pack + Phoenix-style downloader + " +
+            "Forge Browser 0.3.3 by XanForge. AdMob ads + Chrome-parity pack + Phoenix-style downloader + " +
                 "status saver, Titanium-style privacy/reader controls. " +
                 "Chrome extensions need a Chromium fork and are on the roadmap, " +
                 "not faked here. YouTube/DRM downloads are not offered " +

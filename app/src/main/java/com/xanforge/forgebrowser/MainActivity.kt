@@ -88,6 +88,7 @@ import com.xanforge.forgebrowser.core.Suggestion
 import com.xanforge.forgebrowser.core.UrlRisk
 import com.xanforge.forgebrowser.core.RouteAction
 import com.xanforge.forgebrowser.core.UrlRouter
+import com.xanforge.forgebrowser.core.HeavySite
 import com.xanforge.forgebrowser.core.UrlSafety
 import com.xanforge.forgebrowser.core.downloadMayStart
 import com.xanforge.forgebrowser.core.MonetizationConfig
@@ -96,6 +97,10 @@ import com.xanforge.forgebrowser.core.bannerVisible
 import com.xanforge.forgebrowser.core.formatPassRemaining
 import com.xanforge.forgebrowser.core.ReaderText
 import com.xanforge.forgebrowser.core.RssParser
+import com.xanforge.forgebrowser.core.FeedCache
+import com.xanforge.forgebrowser.core.FeedItem
+import com.xanforge.forgebrowser.core.FeedParser
+import com.xanforge.forgebrowser.core.FeedSources
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -148,6 +153,8 @@ class MainActivity : Activity() {
     private var homeBanner: com.google.android.gms.ads.AdView? = null
     private var adsReadyHandled = false
     private var pendingDownload: (() -> Unit)? = null
+    private val blockedSession = java.util.concurrent.atomic.AtomicInteger(0)
+    private var recoveringHome = false
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private val seenCompletedIds = mutableSetOf<String>()
     private val downloadListener: () -> Unit = {
@@ -213,9 +220,45 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
-        if (::settings.isInitialized) Prefs.save(this, settings)
+        if (::settings.isInitialized) {
+            val blocked = blockedSession.getAndSet(0)
+            if (blocked > 0) settings = settings.copy(blockedCount = settings.blockedCount + blocked)
+            Prefs.save(this, settings)
+        }
         saveSession()
         super.onPause()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            // Shed background WebViews before Android kills the process:
+            // X/Facebook-class pages are the usual OOM trigger.
+            trimBackgroundWebViews(keep = 1)
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        trimBackgroundWebViews(keep = 1)
+    }
+
+    /** Destroy WebViews of non-active tabs beyond [keep] total live. */
+    private fun trimBackgroundWebViews(keep: Int) {
+        var live = tabs.count { it.webView != null }
+        if (live <= keep) return
+        for (tab in tabs) {
+            if (live <= keep) break
+            if (tab.id == tabs.getOrNull(activeTabIndex)?.id) continue
+            val wv = tab.webView ?: continue
+            tab.webView = null
+            runCatching {
+                (wv.parent as? ViewGroup)?.removeView(wv)
+                wv.stopLoading()
+                wv.destroy()
+            }
+            live--
+        }
     }
 
     private fun saveSession() {
@@ -384,6 +427,53 @@ class MainActivity : Activity() {
     }
 
     private fun loadUrlInActiveTab(url: String, safetyChecked: Boolean = false) {
+        try {
+            loadUrlInActiveTabUnsafe(url, safetyChecked)
+        } catch (t: Throwable) {
+            // v0.3.3: Exception-only guards missed Errors (OOM etc.) —
+            // tapping the X tile still force-stopped on the user's phone.
+            CrashLog.record(this, "loadUrlInActiveTab($url)", t)
+            recoverToHome()
+            // If the phone's WebView itself is broken, every site fails
+            // the same way — offer the external-browser escape hatch.
+            runCatching {
+                AlertDialog.Builder(this)
+                    .setTitle("Page couldn't open")
+                    .setMessage(
+                        "Forge recovered to home. The error was saved in " +
+                            "Settings > Diagnostics. You can also open this " +
+                            "link in another browser app.",
+                    )
+                    .setPositiveButton("Open in other browser") { _, _ ->
+                        runCatching {
+                            startActivity(
+                                Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)),
+                            )
+                        }
+                    }
+                    .setNegativeButton("Stay in Forge", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun recoverToHome() {
+        if (recoveringHome) return
+        recoveringHome = true
+        try {
+            val tab = tabs.getOrNull(activeTabIndex) ?: return
+            tab.url = BrowserTab.HOME_URL
+            tab.detectedMedia = emptyList()
+            addressBar.setText("")
+            showHome()
+        } catch (t: Throwable) {
+            CrashLog.record(this, "recoverToHome", t)
+        } finally {
+            recoveringHome = false
+        }
+    }
+
+    private fun loadUrlInActiveTabUnsafe(url: String, safetyChecked: Boolean = false) {
         val tab = activeTab
         if (!safetyChecked && settings.safeBrowsing && url.startsWith("http")) {
             val verdict = UrlSafety.assess(url)
@@ -402,12 +492,24 @@ class MainActivity : Activity() {
             return
         }
         hideHome()
+        trimBackgroundWebViews(keep = 3)
         val webView = tab.webView ?: createWebView(tab).also { tab.webView = it }
+        // Heavy sites get the mobile UA + settled-page injection even
+        // in desktop mode (desktop X bundle OOMs low-RAM phones).
+        applyWebSettings(webView, url)
         attachWebView(webView)
-        if (settings.doNotTrack) {
-            webView.loadUrl(url, mapOf("DNT" to "1"))
-        } else {
-            webView.loadUrl(url)
+        val doNotTrack = settings.doNotTrack
+        webView.post {
+            try {
+                if (doNotTrack) {
+                    webView.loadUrl(url, mapOf("DNT" to "1"))
+                } else {
+                    webView.loadUrl(url)
+                }
+            } catch (t: Throwable) {
+                CrashLog.record(this@MainActivity, "webView.loadUrl($url)", t)
+                recoverToHome()
+            }
         }
         addressBar.setText(url)
         updateLockIcon()
@@ -422,8 +524,10 @@ class MainActivity : Activity() {
                 // Non-web shortcut (intent/app scheme): route it, don't load raw.
                 handleExternalUrl(url)
             }
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
+            CrashLog.record(this, "loadShortcut($url)", t)
             Toast.makeText(this, "Couldn't open that shortcut", Toast.LENGTH_LONG).show()
+            recoverToHome()
         }
     }
 
@@ -645,8 +749,15 @@ class MainActivity : Activity() {
     // ---------- Home page (Phoenix-style speed dial + headlines) ----------
 
     private fun hideHome() {
-        homeBanner?.destroy()
+        // Don't destroy the AdView synchronously inside a tile click:
+        // pause + detach now, destroy after navigation settles.
+        val banner = homeBanner
         homeBanner = null
+        if (banner != null) {
+            runCatching { banner.pause() }
+            runCatching { (banner.parent as? ViewGroup)?.removeView(banner) }
+            banner.postDelayed({ runCatching { banner.destroy() } }, 2_000L)
+        }
         homeView?.let { (it.parent as? ViewGroup)?.removeView(it) }
         homeView = null
     }
@@ -703,16 +814,10 @@ class MainActivity : Activity() {
                     width = 0
                     columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
                 }
-                addView(TextView(this@MainActivity).apply {
-                    text = dial.title.take(1).uppercase()
-                    textSize = 22f
-                    gravity = Gravity.CENTER
-                    setTextColor(Color.WHITE)
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(Ui.ORANGE)
-                    }
-                    layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 52), Ui.dp(this@MainActivity, 52))
+                addView(BrandLogoView(this@MainActivity, dial.url, dial.title).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        Ui.dp(this@MainActivity, 52), Ui.dp(this@MainActivity, 52),
+                    )
                 })
                 addView(TextView(this@MainActivity).apply {
                     text = dial.title
@@ -765,12 +870,41 @@ class MainActivity : Activity() {
         })
         column.addView(HorizontalScrollView(this).apply { addView(actions) })
 
-        // Headlines (RSS, cached, fail-graceful)
-        column.addView(Ui.label(this, "📰 Headlines", theme))
-        val headlinesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        column.addView(headlinesBox)
-        renderHeadlines(headlinesBox, Prefs.cachedHeadlines(this))
-        fetchHeadlines(headlinesBox)
+        // Short videos (Phoenix-style): real public video feeds.
+        val videosHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        videosHeader.addView(Ui.label(this, "🎬 Short videos", theme).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+            )
+        })
+        val videosBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        videosHeader.addView(Ui.button(this, "↻ Refresh") {
+            loadFeedSection(videosBox, isVideo = true, force = true)
+        })
+        column.addView(videosHeader)
+        column.addView(videosBox)
+        loadFeedSection(videosBox, isVideo = true, force = false)
+
+        // News (Phoenix-style): real refreshing RSS, Nigerian-first.
+        val newsHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        newsHeader.addView(Ui.label(this, "📰 News", theme).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+            )
+        })
+        val newsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        newsHeader.addView(Ui.button(this, "↻ Refresh") {
+            loadFeedSection(newsBox, isVideo = false, force = true)
+        })
+        column.addView(newsHeader)
+        column.addView(newsBox)
+        loadFeedSection(newsBox, isVideo = false, force = false)
 
         // Adaptive banner on home only (free tier, after consent).
         // Never over browsing content or the download FAB.
@@ -809,53 +943,238 @@ class MainActivity : Activity() {
         updateFab()
     }
 
-    private fun renderHeadlines(box: LinearLayout, cached: String) {
-        box.removeAllViews()
-        val items = cached.lines().mapNotNull { line ->
-            val parts = line.split('\t')
-            if (parts.size >= 2) parts[0] to parts[1] else null
-        }
-        if (items.isEmpty()) {
-            box.addView(Ui.smallLabel(this, "Loading headlines… (needs internet)", theme))
-            return
-        }
-        for ((title, link) in items.take(10)) {
-            box.addView(TextView(this).apply {
-                text = "• $title"
-                textSize = 15f
-                setTextColor(Ui.text(theme))
-                setPadding(Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 8),
-                    Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 8))
-                setOnClickListener { loadShortcut(link) }
-            })
-        }
-    }
+    // ---------- Home feeds: news + short videos (real RSS/Atom) ----------
 
-    private fun fetchHeadlines(box: LinearLayout) {
+    private val thumbCache = android.util.LruCache<String, Bitmap>(24)
+    private val feedFetching = mutableSetOf<String>()
+
+    private fun loadFeedSection(box: LinearLayout, isVideo: Boolean, force: Boolean) {
+        val key = if (isVideo) "feed_videos" else "feed_news"
+        val (cachedText, fetchedAt) = Prefs.feedCache(this, key)
+        val cached = FeedCache.decode(cachedText)
+        val now = System.currentTimeMillis()
+        renderFeed(box, cached, isVideo, fetchedAt, loading = false, error = null)
+        if (!force && !FeedSources.isStale(fetchedAt, now)) return
+        synchronized(feedFetching) {
+            if (!feedFetching.add(key)) return
+        }
+        renderFeed(box, cached, isVideo, fetchedAt, loading = true, error = null)
         Thread {
-            val all = mutableListOf<Pair<String, String>>()
-            for ((_, feed) in RssParser.FEEDS) {
+            val sources = if (isVideo) FeedSources.VIDEOS else FeedSources.NEWS
+            val all = mutableListOf<FeedItem>()
+            for ((source, feedUrl) in sources) {
                 try {
-                    val conn = (URL(feed).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 8000
-                        readTimeout = 8000
+                    val conn = (URL(feedUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 7000
+                        readTimeout = 7000
                         setRequestProperty("User-Agent", "ForgeBrowser/0.3 (Android)")
                     }
                     if (conn.responseCode in 200..299) {
                         val xml = conn.inputStream.bufferedReader().use { it.readText() }
-                        all += RssParser.parse(xml, 6).map { it.title to it.link }
+                        all += FeedParser.parse(xml, source, limit = 8)
                     }
-                } catch (e: Exception) {
-                    // Offline / feed down: cached headlines stay.
+                } catch (t: Throwable) {
+                    // One dead feed must not kill the section.
                 }
-                if (all.size >= 10) break
             }
-            if (all.isNotEmpty()) {
-                val text = all.take(10).joinToString("\n") { "${it.first}\t${it.second}" }
-                Prefs.saveHeadlines(this, text)
-                runOnUiThread { if (homeView != null) renderHeadlines(box, text) }
+            synchronized(feedFetching) { feedFetching.remove(key) }
+            val merged = FeedCache.merge(all, cap = if (isVideo) 16 else 24)
+            runOnUiThread {
+                if (homeView == null) return@runOnUiThread
+                if (merged.isNotEmpty()) {
+                    val fetchedNow = System.currentTimeMillis()
+                    Prefs.saveFeedCache(this, key, FeedCache.encode(merged), fetchedNow)
+                    renderFeed(box, merged, isVideo, fetchedNow, loading = false, error = null)
+                } else {
+                    renderFeed(
+                        box, cached, isVideo, fetchedAt, loading = false,
+                        error = "Couldn't refresh — check your connection",
+                    )
+                }
             }
         }.start()
+    }
+
+    private fun renderFeed(
+        box: LinearLayout,
+        items: List<FeedItem>,
+        isVideo: Boolean,
+        fetchedAtMs: Long,
+        loading: Boolean,
+        error: String?,
+    ) {
+        box.removeAllViews()
+        val now = System.currentTimeMillis()
+        val status = when {
+            loading && items.isEmpty() -> "Loading… (needs internet)"
+            loading -> "Updating…"
+            error != null && items.isNotEmpty() ->
+                "$error · showing saved ${FeedSources.relativeTime(fetchedAtMs, now)}"
+            error != null -> error
+            fetchedAtMs > 0L -> "Updated ${FeedSources.relativeTime(fetchedAtMs, now)}"
+            else -> ""
+        }
+        if (status.isNotEmpty()) {
+            box.addView(Ui.smallLabel(this, status, theme))
+        }
+        if (items.isEmpty()) {
+            if (!loading) {
+                box.addView(Ui.button(this, "↻ Retry") {
+                    loadFeedSection(box, isVideo, force = true)
+                })
+            }
+            return
+        }
+        if (isVideo) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (item in items.take(16)) row.addView(videoCard(item))
+            box.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            })
+        } else {
+            for (item in items.take(20)) box.addView(newsRow(item))
+        }
+    }
+
+    private fun thumbView(url: String?, widthDp: Int, heightDp: Int): ImageView {
+        val image = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.dp(this@MainActivity, widthDp), Ui.dp(this@MainActivity, heightDp),
+            )
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(Ui.surface(theme))
+        }
+        if (url.isNullOrBlank()) return image
+        thumbCache.get(url)?.let {
+            image.setImageBitmap(it)
+            return image
+        }
+        Thread {
+            try {
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                    setRequestProperty("User-Agent", "ForgeBrowser/0.3 (Android)")
+                }
+                if (conn.responseCode in 200..299) {
+                    val bytes = conn.inputStream.use { it.readBytes() }
+                    val bounds = android.graphics.BitmapFactory.Options().apply {
+                        inJustDecodeBounds = true
+                    }
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    var sample = 1
+                    while (bounds.outWidth / (sample * 2) >= 320) sample *= 2
+                    val opts = android.graphics.BitmapFactory.Options().apply {
+                        inSampleSize = sample
+                    }
+                    val bitmap = android.graphics.BitmapFactory
+                        .decodeByteArray(bytes, 0, bytes.size, opts)
+                    if (bitmap != null) {
+                        thumbCache.put(url, bitmap)
+                        runOnUiThread { image.setImageBitmap(bitmap) }
+                    }
+                }
+            } catch (t: Throwable) {
+                // Thumbnail is decoration; the card still works without it.
+            }
+        }.start()
+        return image
+    }
+
+    private fun newsRow(item: FeedItem): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(
+                Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 8),
+                Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 8),
+            )
+            setOnClickListener { loadShortcut(item.link) }
+        }
+        row.addView(thumbView(item.thumbnailUrl, 84, 56))
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+            ).apply { leftMargin = Ui.dp(this@MainActivity, 10) }
+            addView(TextView(this@MainActivity).apply {
+                text = item.title
+                textSize = 15f
+                maxLines = 3
+                setTextColor(Ui.text(theme))
+            })
+            val meta = listOf(
+                item.source,
+                FeedSources.relativeTime(item.publishedMs, System.currentTimeMillis()),
+            ).filter { it.isNotBlank() }.joinToString(" · ")
+            addView(TextView(this@MainActivity).apply {
+                text = meta
+                textSize = 12f
+                setTextColor(Ui.muted(theme))
+            })
+        }
+        row.addView(texts)
+        return row
+    }
+
+    private fun videoCard(item: FeedItem): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.dp(this@MainActivity, 168), ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                leftMargin = Ui.dp(this@MainActivity, 12)
+                bottomMargin = Ui.dp(this@MainActivity, 8)
+            }
+            setOnClickListener { loadShortcut(item.link) }
+        }
+        val thumbFrame = FrameLayout(this)
+        thumbFrame.addView(thumbView(item.thumbnailUrl, 168, 94))
+        thumbFrame.addView(TextView(this).apply {
+            text = "▶"
+            textSize = 22f
+            setTextColor(Color.WHITE)
+            setShadowLayer(6f, 0f, 0f, Color.BLACK)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER,
+            )
+        })
+        FeedSources.formatDuration(item.durationSec)?.let { duration ->
+            thumbFrame.addView(TextView(this).apply {
+                text = duration
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.argb(180, 0, 0, 0))
+                setPadding(6, 2, 6, 2)
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM or Gravity.END,
+                )
+            })
+        }
+        card.addView(thumbFrame)
+        card.addView(TextView(this).apply {
+            text = item.title
+            textSize = 13f
+            maxLines = 2
+            setTextColor(Ui.text(theme))
+            setPadding(0, Ui.dp(this@MainActivity, 6), 0, 0)
+        })
+        val meta = listOf(
+            item.source,
+            FeedSources.relativeTime(item.publishedMs, System.currentTimeMillis()),
+        ).filter { it.isNotBlank() }.joinToString(" · ")
+        card.addView(TextView(this).apply {
+            text = meta
+            textSize = 11f
+            maxLines = 1
+            setTextColor(Ui.muted(theme))
+        })
+        return card
     }
 
     private fun promptAddDial() {
@@ -1616,8 +1935,8 @@ class MainActivity : Activity() {
     // ---------- WebView ----------
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun applyWebSettings(webView: WebView) {
-        val host = AdBlock.hostOf(webView.url ?: "")
+    private fun applyWebSettings(webView: WebView, targetUrl: String? = null) {
+        val host = AdBlock.hostOf(targetUrl ?: webView.url ?: "")
         val site = if (host.isBlank()) SiteSettings("") else
             SiteSettingsRules.forHost(Stores.siteSettings(this), host)
         val js = site.javaScript ?: settings.javaScriptEnabled
@@ -1638,7 +1957,9 @@ class MainActivity : Activity() {
             textZoom = settings.textZoomPercent
             allowFileAccess = true // saved offline pages (.mht)
             allowContentAccess = true
-            userAgentString = if (desktop) {
+            userAgentString = if (desktop &&
+                !HeavySite.forceMobileUserAgent(targetUrl ?: webView.url ?: "")
+            ) {
                 AppSettingsModel.DESKTOP_UA
             } else {
                 WebSettings.getDefaultUserAgent(this@MainActivity)
@@ -1669,6 +1990,13 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(tab: BrowserTab): WebView {
         val webView = WebView(this)
+        // Keep the visible renderer important; let Android reclaim
+        // background renderers instead of killing the whole app.
+        runCatching {
+            webView.setRendererPriorityPolicy(
+                WebView.RENDERER_PRIORITY_IMPORTANT, true,
+            )
+        }
         applyWebSettings(webView)
         if (tab.incognito) {
             webView.settings.cacheMode = WebSettings.LOAD_NO_CACHE
@@ -1827,6 +2155,21 @@ class MainActivity : Activity() {
                 view: WebView,
                 request: WebResourceRequest,
             ): Boolean {
+                return try {
+                    overrideUrlLoading(view, request)
+                } catch (t: Throwable) {
+                    CrashLog.record(
+                        this@MainActivity,
+                        "shouldOverrideUrlLoading(${request.url})", t,
+                    )
+                    true
+                }
+            }
+
+            private fun overrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest,
+            ): Boolean {
                 val url = request.url.toString()
                 val decision = UrlRouter.decide(url)
                 return when (decision.action) {
@@ -1870,6 +2213,17 @@ class MainActivity : Activity() {
                 view: WebView,
                 request: WebResourceRequest,
             ): WebResourceResponse? {
+                return try {
+                    interceptRequest(view, request)
+                } catch (t: Throwable) {
+                    null // never let blocking/sniffing break page loads
+                }
+            }
+
+            private fun interceptRequest(
+                view: WebView,
+                request: WebResourceRequest,
+            ): WebResourceResponse? {
                 val url = request.url.toString()
                 // Ad/tracker blocking (Phoenix/Titanium style).
                 if (AdBlock.shouldBlock(
@@ -1882,11 +2236,9 @@ class MainActivity : Activity() {
                     // jank/stalls on heavy pages (X/Facebook). Persisted in
                     // onPause via Prefs.save(settings).
                     tab.blockedOnPage++
-                    synchronized(this@MainActivity) {
-                        settings = settings.copy(
-                            blockedCount = settings.blockedCount + 1,
-                        )
-                    }
+                    // Atomic counter only — no settings copy / lock per
+                    // subresource (X fires hundreds; that contended the UI).
+                    blockedSession.incrementAndGet()
                     return WebResourceResponse(
                         "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)),
                     )
@@ -1908,6 +2260,7 @@ class MainActivity : Activity() {
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+              try {
                 tab.url = url
                 tab.detectedMedia = emptyList()
                 tab.blockedOnPage = 0
@@ -1918,9 +2271,13 @@ class MainActivity : Activity() {
                     updateFab()
                     updateLockIcon()
                 }
+              } catch (t: Throwable) {
+                CrashLog.record(this@MainActivity, "onPageStarted($url)", t)
+              }
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+              try {
                 tab.url = url
                 applyWebSettings(view) // per-site overrides for this host
                 if (tab.id == activeTab.id) {
@@ -1930,15 +2287,35 @@ class MainActivity : Activity() {
                     updateLockIcon()
                 }
                 if (!tab.incognito && url.startsWith("http")) {
-                    val entries = HistoryRules.add(
-                        Stores.history(this@MainActivity),
-                        HistoryEntry(url, tab.title.ifBlank { url }, System.currentTimeMillis()),
-                    )
-                    Stores.saveHistory(this@MainActivity, entries)
+                    val title = tab.title.ifBlank { url }
+                    Thread {
+                        runCatching {
+                            val entries = HistoryRules.add(
+                                Stores.history(this@MainActivity),
+                                HistoryEntry(url, title, System.currentTimeMillis()),
+                            )
+                            Stores.saveHistory(this@MainActivity, entries)
+                        }
+                    }.start()
                 }
                 saveSession()
-                injectPageHelpers(view)
-                injectMediaScanner(view)
+                val delay = HeavySite.injectionDelayMs(url)
+                if (delay > 0L) {
+                    // Heavy SPA (X/Facebook/TikTok): let the page settle
+                    // before Forge injects anything into it.
+                    view.postDelayed({
+                        if (view.url == url && tab.webView === view) {
+                            runCatching { injectPageHelpers(view) }
+                            runCatching { injectMediaScanner(view) }
+                        }
+                    }, delay)
+                } else {
+                    runCatching { injectPageHelpers(view) }
+                    runCatching { injectMediaScanner(view) }
+                }
+              } catch (t: Throwable) {
+                CrashLog.record(this@MainActivity, "onPageFinished($url)", t)
+              }
             }
 
             override fun onReceivedError(
@@ -1968,6 +2345,11 @@ class MainActivity : Activity() {
                 // Heavy pages (X) can kill the renderer on low-RAM phones.
                 // Without this override Android kills the whole app
                 // ("force stopped"). Recover the tab instead.
+                CrashLog.record(
+                    this@MainActivity,
+                    "onRenderProcessGone(${view.url}) didCrash=${detail.didCrash()}",
+                    RuntimeException("WebView renderer gone"),
+                )
                 runOnUiThread {
                     val wasActive = tab.id == activeTab.id
                     (view.parent as? ViewGroup)?.removeView(view)
@@ -2084,9 +2466,18 @@ class MainActivity : Activity() {
     }
 
     private fun injectMediaScanner(webView: WebView) {
-        // v0.3.2: throttled + capped. The old scanner fired on EVERY DOM
-        // mutation with every performance entry joined — on X/Facebook
-        // that mutation storm froze/crashed low-RAM phones.
+        // v0.3.2: throttled + capped. v0.3.3: heavy sites (X etc.)
+        // get NO MutationObserver and a slow interval — the observer
+        // on X's constantly-mutating feed still stormed low-RAM phones.
+        val pageUrl = webView.url ?: ""
+        val cap = HeavySite.scannerCap(pageUrl)
+        val intervalMs = HeavySite.scannerIntervalMs(pageUrl)
+        val observer = if (HeavySite.useMutationObserver(pageUrl)) {
+            "try{new MutationObserver(function(){window.__forgeScan();})" +
+                ".observe(document.documentElement,{childList:true,subtree:true});}catch(e){}"
+        } else {
+            ""
+        }
         val script = """
             (function() {
               if (window.__forgeScanner) { window.__forgeScan(); return; }
@@ -2100,7 +2491,7 @@ class MainActivity : Activity() {
                   pending = false;
                   var seen = {}, urls = [];
                   function push(u) {
-                    if (u && u.indexOf('blob:') !== 0 && !seen[u] && urls.length < 60) {
+                    if (u && u.indexOf('blob:') !== 0 && !seen[u] && urls.length < $cap) {
                       seen[u] = 1; urls.push(u);
                     }
                   }
@@ -2121,11 +2512,8 @@ class MainActivity : Activity() {
                 }, 800);
               };
               window.__forgeScan();
-              try {
-                new MutationObserver(function() { window.__forgeScan(); })
-                  .observe(document.documentElement, {childList: true, subtree: true});
-              } catch (e) {}
-              setInterval(window.__forgeScan, 5000);
+              $observer
+              setInterval(window.__forgeScan, $intervalMs);
             })();
         """.trimIndent()
         webView.evaluateJavascript(script, null)

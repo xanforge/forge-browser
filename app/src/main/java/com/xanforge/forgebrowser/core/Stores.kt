@@ -110,6 +110,8 @@ object DialRules {
         SpeedDial("https://x.com/", "X"),
         SpeedDial("https://www.facebook.com/", "Facebook"),
         SpeedDial("https://www.tiktok.com/", "TikTok"),
+        SpeedDial("https://www.instagram.com/", "Instagram"),
+        SpeedDial("https://web.whatsapp.com/", "WhatsApp"),
         SpeedDial("https://en.wikipedia.org/", "Wikipedia"),
         SpeedDial("https://www.bbc.com/news", "BBC News"),
     )

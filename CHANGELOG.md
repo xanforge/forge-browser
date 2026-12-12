@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.3.3 — 2026-12-12
+Retest: **every** quick-access tile still stopped the app (not just X),
+and tiles showed plain orange letters instead of app logos.
+
+- **Common navigation path hardened**: tile/bookmark/headline clicks
+  and page loads now catch `Throwable` (not just `Exception` — OOM
+  and other Errors slipped past v0.3.2), recover to home, and offer
+  "Open in other browser" if the phone's WebView itself is broken.
+  WebViewClient callbacks (page started/finished, URL override,
+  request intercept) are individually guarded — an exception in any
+  of them crashed every site. Home banner AdView is paused/detached
+  on navigation and destroyed 2 s later instead of synchronously
+  inside the tile click. Page load is posted until the WebView is
+  attached. History writes moved off the UI thread; ad-block count
+  is an atomic counter (no settings copy/lock per subresource).
+- **Heavy sites (`core/HeavySite`)**: X/Twitter, Facebook, Instagram,
+  TikTok, YouTube, Reddit, LinkedIn, WhatsApp Web etc. defer Forge
+  injection 4 s until the page settles, media scanner drops its
+  MutationObserver (15 s interval, 30 cap), and the mobile
+  user-agent is forced even in desktop mode (desktop X bundle OOMs
+  low-RAM phones). Renderer priority policy set; background
+  WebViews trimmed on low memory; `largeHeap` enabled.
+- **Crash log**: uncaught exceptions + recovered failures recorded
+  on-device, viewable/copyable in Settings > Diagnostics, so the
+  next force-stop is diagnosable. Never uploaded.
+- **Quick-access logos**: tiles now draw recognisable brand marks
+  in code (X, Facebook, YouTube, TikTok, Instagram, WhatsApp,
+  Google, DuckDuckGo, Wikipedia, BBC, Telegram, Reddit, LinkedIn,
+  Spotify, Netflix, GitHub, Amazon) with brand colours; unknown
+  sites get a stable coloured letter tile. Instagram + WhatsApp
+  added to default tiles. No downloaded trademark assets.
+- **Real news feed**: home News section fetches public RSS
+  (Punch, Vanguard, Premium Times, Daily Post, TechCabal, BBC
+  Africa, Al Jazeera) with thumbnails, source + relative time,
+  cached for offline, auto-refresh when stale (>30 min) plus a
+  Refresh button. No placeholder headlines: failures show cached
+  items with their age, or an honest error + Retry.
+- **Short videos**: Phoenix-style horizontal video cards from
+  legitimate public feeds (YouTube channel RSS for BBC News/TED/
+  NASA + Vimeo Staff Picks) with thumbnails, play badge, duration
+  when the feed provides it, source + age; tap opens the watch
+  page in a tab. Same cache/refresh/error behaviour. Nothing
+  scraped; no protected streams downloaded.
+- 100 unit tests passing (11 new). AdMob IDs / 3-ads gate unchanged.
+
 ## 0.3.2 — 2026-12-12
 Crash/freeze fix from first device test ("browser stops when I click
 an app/site option"; "clicked the X option and the app force stopped").

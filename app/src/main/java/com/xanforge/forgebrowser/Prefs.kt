@@ -162,6 +162,17 @@ object Prefs {
         ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
             .putString("headlines_cache", text).apply()
     }
+
+    // Home feeds (news + short videos): cached items + fetch time.
+    fun feedCache(ctx: Context, key: String): Pair<String, Long> {
+        val p = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+        return (p.getString(key, "") ?: "") to p.getLong(key + "_at", 0L)
+    }
+
+    fun saveFeedCache(ctx: Context, key: String, text: String, fetchedAtMs: Long) {
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
+            .putString(key, text).putLong(key + "_at", fetchedAtMs).apply()
+    }
 }
 
 /** History / bookmarks / speed-dial / session persisted to private files. */
