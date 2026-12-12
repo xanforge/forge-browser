@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.5 — 2026-12-12
+Phoenix-clean layout (reference-matched, no betting tiles).
+
+- **Home**: slim greeting header under the top rounded search pill
+  with tab-count badge; 5-column round icon tiles with labels
+  (DuckDuckGo, Google, YouTube, X, Facebook, TikTok, Instagram,
+  WhatsApp, Wikipedia, BBC News + Add — no betting tiles).
+- **Feed tabs**: For you / Short video / Football / Novel /
+  Politics underline selector; Football/Politics/Novel filter the
+  real news feed by topic, Short video shows videos only.
+- **Cards**: 2-column short-video grid; news list with thumbnail
+  on the right; clean spacing throughout.
+- **Bottom nav**: Home · Tools · Tabs (count) · Me · Menu.
+  Visible in-app Back stays in the top bar.
+- **Tools page**: grouped cards — Status Saver / Downloads /
+  File manager / Music / Bookmarks / Reading list grid with
+  counts, Junk clean list (cache/history/cookies/download
+  history → clear-data picker), Protection group.
+- **Me page**: anonymous profile card with pass/Pro status,
+  Favourites/History/Downloads/Reading list, My news/Football/
+  Novels/Music, grouped Settings cards.
+- 108 unit tests passing. Ads gate / features unchanged.
+
 ## 0.3.4 — 2026-12-12
 UI refresh (no feature or ads-gate changes).
 

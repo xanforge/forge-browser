@@ -145,6 +145,9 @@ class MainActivity : Activity() {
     private lateinit var loadingOverlay: LinearLayout
     private lateinit var loadingLabel: TextView
     private var loadingForTabId: String? = null
+    private var feedTab: String = "For you"
+    private var currentPage: String = "home" // home | tools | me | web
+    private lateinit var tabCountButton: Button
     private lateinit var addressBar: EditText
     private lateinit var tabButton: Button
     private lateinit var progressBar: ProgressBar
@@ -418,6 +421,23 @@ class MainActivity : Activity() {
             addView(toolButton("🎤") { startVoiceSearch() })
         }
         toolbar.addView(omnibox)
+        tabCountButton = Button(this).apply {
+            text = "1"
+            textSize = 14f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            contentDescription = "Tabs"
+            minWidth = 0; minimumWidth = 0
+            setPadding(0, 0, 0, 0)
+            setTextColor(Ui.text(theme))
+            background = Ui.rounded(this@MainActivity, Ui.raised(theme),
+                UiDesign.RADIUS_CHIP, Ui.stroke(theme))
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.dp(this@MainActivity, 40), Ui.dp(this@MainActivity, 40),
+            ).apply { leftMargin = Ui.dp(this@MainActivity, 8) }
+            Ui.addPressScale(this)
+            setOnClickListener { showTabPicker() }
+        }
+        toolbar.addView(tabCountButton)
         toolbar.addView(toolButton("⬇") {
             startActivity(Intent(this, DownloadsActivity::class.java))
         })
@@ -532,10 +552,10 @@ class MainActivity : Activity() {
         // Bottom bar (thumb reach): back · forward · home · tabs · menu.
         tabButton = bottomButton("▦", "Tabs") { showTabPicker() }
         bottomButtons = listOf(
-            bottomButton("‹", "Back") { goBackInApp() },
-            bottomButton("›", "Forward") { activeTab.webView?.goForward() },
-            bottomButton("⌂", "Home") { loadAddress(BrowserTab.HOME_URL) },
+            bottomButton("⌂", "Home") { currentPage = "home"; loadAddress(BrowserTab.HOME_URL) },
+            bottomButton("🧰", "Tools") { showTools() },
             tabButton,
+            bottomButton("👤", "Me") { showMe() },
             bottomButton("⋮", "Menu") { showMenu() },
         )
         bottomBar = LinearLayout(this).apply {
@@ -637,8 +657,11 @@ class MainActivity : Activity() {
             bottomButtons.forEach {
                 it.setTextColor(if (incognito) Color.WHITE else Ui.muted(theme))
             }
-            // Home is the ember anchor in the bottom bar.
-            bottomButtons.getOrNull(2)?.setTextColor(Ui.ORANGE)
+            // Active page is the ember anchor in the bottom bar.
+            val activeIdx = when (currentPage) {
+                "tools" -> 1; "me" -> 3; else -> 0
+            }
+            bottomButtons.getOrNull(activeIdx)?.setTextColor(Ui.ORANGE)
         }
         if (::omnibox.isInitialized) {
             val focused = ::addressBar.isInitialized && addressBar.hasFocus()
@@ -851,6 +874,7 @@ class MainActivity : Activity() {
         activeTabIndex = index.coerceIn(0, tabs.lastIndex)
         val tab = activeTab
         tabButton.text = "▦ ${tabs.size}\nTabs"
+        if (::tabCountButton.isInitialized) tabCountButton.text = tabs.size.toString()
         applyChromeTheme()
         if (tab.isHome) {
             addressBar.setText("")
@@ -1035,6 +1059,279 @@ class MainActivity : Activity() {
         homeView = null
     }
 
+
+    // ---------- Tools & Me pages (Phoenix-style grouped cards) ----------
+
+    private fun pageScroll(column: LinearLayout) {
+        hideHome()
+        hideLoading()
+        webContainer.removeAllViews()
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Ui.bg(theme))
+            isVerticalScrollBarEnabled = false
+            addView(column)
+        }
+        homeView = scroll
+        webContainer.addView(
+            scroll,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        attachFab()
+        updateFab()
+        applyChromeTheme()
+    }
+
+    private fun pageColumn(title: String): LinearLayout {
+        val column = Ui.column(this, theme).apply {
+            setPadding(Ui.dp(this@MainActivity, UiDesign.SPACE_PAGE),
+                Ui.dp(this@MainActivity, 10),
+                Ui.dp(this@MainActivity, UiDesign.SPACE_PAGE),
+                Ui.dp(this@MainActivity, 28))
+        }
+        column.addView(TextView(this).apply {
+            text = title
+            textSize = 24f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(Ui.text(theme))
+            setPadding(Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 8),
+                0, Ui.dp(this@MainActivity, 4))
+        })
+        return column
+    }
+
+    /** One grouped card containing rows (icon, label, value, chevron). */
+    private fun groupedCard(
+        rows: List<Triple<String, String, String>>,
+        onRow: (Int) -> Unit,
+    ): LinearLayout {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.card(this@MainActivity, theme, UiDesign.RADIUS_CARD)
+            setPadding(Ui.dp(this@MainActivity, 6), Ui.dp(this@MainActivity, 6),
+                Ui.dp(this@MainActivity, 6), Ui.dp(this@MainActivity, 6))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = Ui.dp(this@MainActivity, 6) }
+        }
+        rows.forEachIndexed { i, (icon, label, value) ->
+            if (i > 0) card.addView(Ui.divider(this, theme).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, Ui.dp(this@MainActivity, 1)),
+                ).apply {
+                    leftMargin = Ui.dp(this@MainActivity, 52)
+                    topMargin = 0; bottomMargin = 0
+                }
+            })
+            card.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 13),
+                    Ui.dp(this@MainActivity, 10), Ui.dp(this@MainActivity, 13))
+                addView(TextView(this@MainActivity).apply {
+                    text = icon; textSize = 19f; gravity = Gravity.CENTER
+                    background = Ui.rounded(this@MainActivity, Ui.emberSoft(theme),
+                        UiDesign.RADIUS_CHIP)
+                    layoutParams = LinearLayout.LayoutParams(
+                        Ui.dp(this@MainActivity, 40), Ui.dp(this@MainActivity, 40),
+                    ).apply { rightMargin = Ui.dp(this@MainActivity, 12) }
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = label; textSize = 15.5f
+                    setTextColor(Ui.text(theme))
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+                    )
+                })
+                if (value.isNotBlank()) addView(TextView(this@MainActivity).apply {
+                    text = value; textSize = 13f; setTextColor(Ui.muted(theme))
+                    setPadding(0, 0, Ui.dp(this@MainActivity, 6), 0)
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = "›"; textSize = 20f; setTextColor(Ui.muted(theme))
+                })
+                Ui.addPressScale(this)
+                setOnClickListener { onRow(i) }
+            })
+        }
+        Ui.fadeIn(card)
+        return card
+    }
+
+    private fun toolGridCard(
+        icon: String, label: String, count: String, onClick: () -> Unit,
+    ): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        background = Ui.pressable(this@MainActivity, theme, UiDesign.RADIUS_TILE)
+        setPadding(6, Ui.dp(this@MainActivity, 16), 6, Ui.dp(this@MainActivity, 12))
+        layoutParams = GridLayout.LayoutParams().apply {
+            width = 0
+            columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+            setMargins(Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 4),
+                Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 4))
+        }
+        addView(TextView(this@MainActivity).apply {
+            text = icon; textSize = 26f; gravity = Gravity.CENTER
+        })
+        addView(TextView(this@MainActivity).apply {
+            text = label; textSize = 12.5f; gravity = Gravity.CENTER; maxLines = 1
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(Ui.text(theme))
+            setPadding(0, Ui.dp(this@MainActivity, 6), 0, 0)
+        })
+        addView(TextView(this@MainActivity).apply {
+            text = count; textSize = 11f; gravity = Gravity.CENTER
+            setTextColor(Ui.muted(theme))
+        })
+        Ui.addPressScale(this)
+        setOnClickListener { onClick() }
+    }
+
+    private fun showTools() {
+        currentPage = "tools"
+        val column = pageColumn("🧰 Tools")
+        val downloads = DownloadEngine.queue.all().size
+        val bookmarks = Stores.bookmarks(this).size
+        val history = Stores.history(this).size
+        val reading = Stores.readingList(this).size
+
+        column.addView(Ui.sectionHeader(this, "Everyday tools", theme))
+        val grid = GridLayout(this).apply { columnCount = 3 }
+        grid.addView(toolGridCard("💬", "Status Saver", "WhatsApp") {
+            startActivity(Intent(this, StatusSaverActivity::class.java))
+        })
+        grid.addView(toolGridCard("⬇", "Downloads", "$downloads files") {
+            startActivity(Intent(this, DownloadsActivity::class.java))
+        })
+        grid.addView(toolGridCard("📁", "File manager", "Browse") {
+            startActivity(Intent(this, FilesActivity::class.java))
+        })
+        grid.addView(toolGridCard("🎵", "Music", "Downloads") {
+            startActivity(Intent(this, DownloadsActivity::class.java))
+        })
+        grid.addView(toolGridCard("🔖", "Bookmarks", "$bookmarks saved") {
+            startActivity(Intent(this, HistoryActivity::class.java))
+        })
+        grid.addView(toolGridCard("📚", "Reading list", "$reading saved") {
+            showReadingList()
+        })
+        column.addView(grid)
+
+        column.addView(Ui.sectionHeader(this, "🧹 Junk clean", theme))
+        column.addView(groupedCard(listOf(
+            Triple("🗂", "Cached images & files", "Free space"),
+            Triple("🕘", "Browsing history", "$history pages"),
+            Triple("🍪", "Cookies & site data", ""),
+            Triple("⬇", "Download history", "$downloads items"),
+            Triple("🧹", "Clear browsing data…", "Choose"),
+        )) { showClearData() })
+
+        column.addView(Ui.sectionHeader(this, "Protection", theme))
+        column.addView(groupedCard(listOf(
+            Triple("🛡", "Ad & tracker blocker",
+                if (settings.adBlockEnabled) "${settings.blockedCount} blocked" else "Off"),
+            Triple("🕶", "Incognito tab", "Private"),
+            Triple("📉", "Data saver", if (settings.dataSaver) "On" else "Off"),
+            Triple("⚙", "All settings", ""),
+        )) { i ->
+            when (i) {
+                1 -> openTab(BrowserTab.HOME_URL, incognito = true)
+                else -> startActivity(Intent(this, SettingsActivity::class.java))
+            }
+        })
+        pageScroll(column)
+    }
+
+    private fun showMe() {
+        currentPage = "me"
+        val column = pageColumn("👤 Me")
+        val pass = Prefs.downloadPass(this)
+        val nowMs = System.currentTimeMillis()
+
+        // Profile card (anonymous brand, no real photo/name).
+        val profile = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.card(this@MainActivity, theme, 24)
+            elevation = Ui.dp(this@MainActivity, 2).toFloat()
+            setPadding(Ui.dp(this@MainActivity, 18), Ui.dp(this@MainActivity, 18),
+                Ui.dp(this@MainActivity, 18), Ui.dp(this@MainActivity, 18))
+        }
+        profile.addView(ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            layoutParams = LinearLayout.LayoutParams(
+                Ui.dp(this@MainActivity, 58), Ui.dp(this@MainActivity, 58),
+            ).apply { rightMargin = Ui.dp(this@MainActivity, 14) }
+        })
+        val profileText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        profileText.addView(TextView(this).apply {
+            text = "Blxkhearted Xvn"
+            textSize = 19f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(Ui.text(theme))
+        })
+        profileText.addView(TextView(this).apply {
+            text = when {
+                Prefs.isPro(this@MainActivity) -> "★ Forge Pro · no ads"
+                pass.passActive(nowMs) ->
+                    "Download pass · ${formatPassRemaining(pass.passRemainingMs(nowMs))} left"
+                else -> "Free · downloads ${pass.progressLabel()}"
+            }
+            textSize = 13f
+            setTextColor(Ui.muted(theme))
+        })
+        profile.addView(profileText)
+        Ui.fadeIn(profile)
+        column.addView(profile)
+
+        column.addView(Ui.sectionHeader(this, "My stuff", theme))
+        column.addView(groupedCard(listOf(
+            Triple("🔖", "Favourites", "${Stores.bookmarks(this).size}"),
+            Triple("🕘", "History", "${Stores.history(this).size}"),
+            Triple("⬇", "My downloads", "${DownloadEngine.queue.all().size}"),
+            Triple("📚", "Reading list", "${Stores.readingList(this).size}"),
+        )) { i ->
+            when (i) {
+                2 -> startActivity(Intent(this, DownloadsActivity::class.java))
+                3 -> showReadingList()
+                else -> startActivity(Intent(this, HistoryActivity::class.java))
+            }
+        })
+
+        column.addView(Ui.sectionHeader(this, "My feeds", theme))
+        column.addView(groupedCard(listOf(
+            Triple("📰", "My news", ""),
+            Triple("⚽", "Football", ""),
+            Triple("📖", "Novels", ""),
+            Triple("🎵", "Music", ""),
+        )) { i ->
+            when (i) {
+                0 -> { feedTab = "For you"; currentPage = "home"; showHome() }
+                1 -> { feedTab = "Football"; currentPage = "home"; showHome() }
+                2 -> { feedTab = "Novel"; currentPage = "home"; showHome() }
+                else -> startActivity(Intent(this, DownloadsActivity::class.java))
+            }
+        })
+
+        column.addView(Ui.sectionHeader(this, "Settings", theme))
+        column.addView(groupedCard(listOf(
+            Triple("🌐", "Browsing", settings.searchEngine.label),
+            Triple("🎨", "Appearance", settings.theme.label),
+            Triple("🔐", "Privacy & data", ""),
+            Triple("🧹", "Clear browsing data…", "Choose"),
+            Triple("ℹ", "About Forge Browser", "v0.3.5"),
+        )) { i ->
+            if (i == 3) showClearData()
+            else startActivity(Intent(this, SettingsActivity::class.java))
+        })
+        pageScroll(column)
+    }
+
+
     private fun showHome() {
         hideHome()
         webContainer.removeAllViews()
@@ -1046,136 +1343,84 @@ class MainActivity : Activity() {
                 Ui.dp(this@MainActivity, 28))
         }
 
-        // Hero card: greeting, brand, search pill, pass status chip.
-        val hero = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = Ui.card(this@MainActivity, theme, 24)
-            elevation = Ui.dp(this@MainActivity, 2).toFloat()
-            setPadding(Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 20),
-                Ui.dp(this@MainActivity, 20), Ui.dp(this@MainActivity, 20))
-        }
-        val heroTop = LinearLayout(this).apply {
+        currentPage = "home"
+        // Slim Phoenix-style header: greeting + pass chip only.
+        // (The top rounded search pill is the omnibox in the toolbar.)
+        val pass = Prefs.downloadPass(this)
+        val nowMs = System.currentTimeMillis()
+        val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 6),
+                Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 2))
         }
-        heroTop.addView(ImageView(this).apply {
-            setImageResource(R.mipmap.ic_launcher)
-            layoutParams = LinearLayout.LayoutParams(
-                Ui.dp(this@MainActivity, 52), Ui.dp(this@MainActivity, 52),
-            ).apply { rightMargin = Ui.dp(this@MainActivity, 14) }
-        })
-        val heroText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        heroText.addView(TextView(this).apply {
+        header.addView(TextView(this).apply {
             text = UiDesign.greeting(java.util.Calendar.getInstance()
-                .get(java.util.Calendar.HOUR_OF_DAY))
-            textSize = 13f
-            setTextColor(Ui.ORANGE)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-        })
-        heroText.addView(TextView(this).apply {
-            text = "Forge Browser"
-            textSize = 24f
+                .get(java.util.Calendar.HOUR_OF_DAY)) + " 🔥"
+            textSize = 19f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
             setTextColor(Ui.text(theme))
-        })
-        heroText.addView(TextView(this).apply {
-            text = "Fast downloads · status saver · ad-block · private"
-            textSize = 12.5f
-            setTextColor(Ui.muted(theme))
-        })
-        heroTop.addView(heroText)
-        hero.addView(heroTop)
-
-        val searchRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = Ui.rounded(this@MainActivity, Ui.raised(theme),
-                UiDesign.RADIUS_PILL, Ui.stroke(theme))
-            setPadding(Ui.dp(this@MainActivity, 16), 0, Ui.dp(this@MainActivity, 6), 0)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                Ui.dp(this@MainActivity, 52),
-            ).apply { topMargin = Ui.dp(this@MainActivity, 18) }
-        }
-        searchRow.addView(TextView(this).apply {
-            text = "⌕  "; textSize = 18f; setTextColor(Ui.muted(theme))
-        })
-        val search = EditText(this).apply {
-            hint = "Search with ${settings.searchEngine.label} or type a web address"
-            isSingleLine = true
-            textSize = 15f
-            background = null
-            imeOptions = EditorInfo.IME_ACTION_SEARCH
-            setTextColor(Ui.text(theme))
-            setHintTextColor(Ui.muted(theme))
             layoutParams = LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
             )
-            setOnEditorActionListener { _, _, _ -> loadAddress(text.toString()); true }
-        }
-        searchRow.addView(search)
-        searchRow.addView(toolButton("🎤") { startVoiceSearch() })
-        hero.addView(searchRow)
-
-        // Download-pass / Pro status chip (ads gate unchanged).
-        val pass = Prefs.downloadPass(this)
-        val nowMs = System.currentTimeMillis()
-        val chipText = when {
-            Prefs.isPro(this) -> "★ Forge Pro — downloads unlocked, no ads"
-            pass.passActive(nowMs) ->
-                "⬇ Download pass active — ${formatPassRemaining(pass.passRemainingMs(nowMs))} left"
-            else ->
-                "⬇ Downloads locked — watch $REWARDS_REQUIRED short ads to unlock for 24 hours (${pass.progressLabel()})"
-        }
-        hero.addView(TextView(this).apply {
-            text = chipText
+        })
+        header.addView(TextView(this).apply {
+            text = when {
+                Prefs.isPro(this@MainActivity) -> "★ Pro"
+                pass.passActive(nowMs) ->
+                    "⬇ ${formatPassRemaining(pass.passRemainingMs(nowMs))}"
+                else -> "⬇ ${pass.progressLabel()}"
+            }
             textSize = 12.5f
-            setTextColor(Ui.text(theme))
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(Ui.ORANGE)
             background = Ui.rounded(this@MainActivity, Ui.emberSoft(theme),
-                UiDesign.RADIUS_CHIP)
-            setPadding(Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 9),
-                Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 9))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = Ui.dp(this@MainActivity, 14) }
+                UiDesign.RADIUS_PILL)
+            setPadding(Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 7),
+                Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 7))
             if (!Prefs.isPro(this@MainActivity) && !pass.passActive(nowMs)) {
                 Ui.addPressScale(this)
                 setOnClickListener { onDownloadButtonTapped() }
             }
         })
-        Ui.fadeIn(hero, section++)
-        column.addView(hero)
+        Ui.fadeIn(header, section++)
+        column.addView(header)
 
         // Quick access tiles (brand logos in cards) + add tile.
-        column.addView(Ui.sectionHeader(this, "Quick access", theme))
+        
         val dials = Stores.dials(this)
         if (dials.isEmpty()) {
             column.addView(Ui.emptyState(this, "shortcuts", theme,
                 cta = "＋ Add shortcut") { promptAddDial() })
         } else {
-            val grid = GridLayout(this).apply { columnCount = 4 }
+            val grid = GridLayout(this).apply { columnCount = 5 }
             for (dial in dials) {
                 val cell = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
-                    background = Ui.pressable(this@MainActivity, theme, UiDesign.RADIUS_TILE)
-                    setPadding(6, Ui.dp(this@MainActivity, 12), 6, Ui.dp(this@MainActivity, 10))
+                    setPadding(2, Ui.dp(this@MainActivity, 10), 2, Ui.dp(this@MainActivity, 6))
                     layoutParams = GridLayout.LayoutParams().apply {
                         width = 0
                         columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
                         setMargins(Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 4),
                             Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 4))
                     }
-                    addView(BrandLogoView(this@MainActivity, dial.url, dial.title).apply {
+                    addView(FrameLayout(this@MainActivity).apply {
+                        background = Ui.rounded(this@MainActivity, Ui.surface(theme),
+                            UiDesign.RADIUS_PILL, Ui.stroke(theme))
                         layoutParams = LinearLayout.LayoutParams(
-                            Ui.dp(this@MainActivity, UiDesign.TILE_ICON),
-                            Ui.dp(this@MainActivity, UiDesign.TILE_ICON),
+                            Ui.dp(this@MainActivity, 56), Ui.dp(this@MainActivity, 56),
                         )
+                        addView(BrandLogoView(this@MainActivity, dial.url, dial.title).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                Ui.dp(this@MainActivity, 40), Ui.dp(this@MainActivity, 40),
+                                Gravity.CENTER,
+                            )
+                        })
                     })
                     addView(TextView(this@MainActivity).apply {
                         text = dial.title
-                        textSize = 12f
+                        textSize = 11.5f
                         gravity = Gravity.CENTER
                         maxLines = 1
                         ellipsize = android.text.TextUtils.TruncateAt.END
@@ -1204,9 +1449,7 @@ class MainActivity : Activity() {
             grid.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                background = Ui.rounded(this@MainActivity, Ui.emberSoft(theme),
-                    UiDesign.RADIUS_TILE, Ui.stroke(theme))
-                setPadding(6, Ui.dp(this@MainActivity, 12), 6, Ui.dp(this@MainActivity, 10))
+                setPadding(2, Ui.dp(this@MainActivity, 10), 2, Ui.dp(this@MainActivity, 6))
                 layoutParams = GridLayout.LayoutParams().apply {
                     width = 0
                     columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
@@ -1214,11 +1457,12 @@ class MainActivity : Activity() {
                         Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 4))
                 }
                 addView(TextView(this@MainActivity).apply {
-                    text = "＋"; textSize = 26f; gravity = Gravity.CENTER
+                    text = "＋"; textSize = 24f; gravity = Gravity.CENTER
                     setTextColor(Ui.ORANGE)
+                    background = Ui.rounded(this@MainActivity, Ui.emberSoft(theme),
+                        UiDesign.RADIUS_PILL, Ui.stroke(theme))
                     layoutParams = LinearLayout.LayoutParams(
-                        Ui.dp(this@MainActivity, UiDesign.TILE_ICON),
-                        Ui.dp(this@MainActivity, UiDesign.TILE_ICON),
+                        Ui.dp(this@MainActivity, 56), Ui.dp(this@MainActivity, 56),
                     )
                 })
                 addView(TextView(this@MainActivity).apply {
@@ -1233,87 +1477,65 @@ class MainActivity : Activity() {
             column.addView(grid)
         }
 
-        // Bookmarks chips (designed empty state when none).
-        column.addView(Ui.sectionHeader(this, "🔖 Bookmarks", theme))
-        val bookmarks = Stores.bookmarks(this)
-        if (bookmarks.isEmpty()) {
-            column.addView(Ui.emptyState(this, "bookmarks", theme))
-        } else {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (bm in bookmarks.take(12)) {
-                row.addView(Ui.button(this, "🔖 ${bm.title.take(18)}", theme) {
-                    loadShortcut(bm.url)
-                }.apply {
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ).apply { rightMargin = Ui.dp(this@MainActivity, 8) }
-                })
-            }
-            val scroller = HorizontalScrollView(this).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(row)
-            }
-            Ui.fadeIn(scroller, section++)
-            column.addView(scroller)
+        // Feed tabs (Phoenix underline selector).
+        val tabsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, Ui.dp(this@MainActivity, 18), 0, 0)
         }
-
-        // Quick actions as three equal cards.
-        column.addView(Ui.sectionHeader(this, "Quick actions", theme))
-        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun actionCard(icon: String, label: String, onClick: () -> Unit) =
-            LinearLayout(this).apply {
+        for (tabName in UiDesign.FEED_TABS) {
+            val selected = tabName == feedTab
+            tabsRow.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                background = Ui.pressable(this@MainActivity, theme, UiDesign.RADIUS_TILE)
-                setPadding(6, Ui.dp(this@MainActivity, 16), 6, Ui.dp(this@MainActivity, 14))
+                gravity = Gravity.CENTER_HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
-                ).apply {
-                    leftMargin = Ui.dp(this@MainActivity, 4)
-                    rightMargin = Ui.dp(this@MainActivity, 4)
-                }
+                )
                 addView(TextView(this@MainActivity).apply {
-                    text = icon; textSize = 24f; gravity = Gravity.CENTER
+                    text = tabName
+                    textSize = 14.5f
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    typeface = Typeface.create("sans-serif-medium",
+                        if (selected) Typeface.BOLD else Typeface.NORMAL)
+                    setTextColor(if (selected) Ui.text(theme) else Ui.muted(theme))
+                    setPadding(2, Ui.dp(this@MainActivity, 8), 2, Ui.dp(this@MainActivity, 8))
                 })
-                addView(TextView(this@MainActivity).apply {
-                    text = label; textSize = 12.5f; gravity = Gravity.CENTER
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                    setTextColor(Ui.text(theme))
-                    setPadding(0, Ui.dp(this@MainActivity, 6), 0, 0)
+                addView(View(this@MainActivity).apply {
+                    setBackgroundColor(if (selected) Ui.ORANGE else Ui.stroke(theme))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        Ui.dp(this@MainActivity, if (selected) 3 else 1),
+                    )
                 })
                 Ui.addPressScale(this)
-                setOnClickListener { onClick() }
-            }
-        actions.addView(actionCard("💬", "Status Saver") {
-            startActivity(Intent(this, StatusSaverActivity::class.java))
-        })
-        actions.addView(actionCard("⬇", "Downloads") {
-            startActivity(Intent(this, DownloadsActivity::class.java))
-        })
-        actions.addView(actionCard("📁", "Files") {
-            startActivity(Intent(this, FilesActivity::class.java))
-        })
-        Ui.fadeIn(actions, section++)
-        column.addView(actions)
+                setOnClickListener {
+                    if (feedTab != tabName) { feedTab = tabName; showHome() }
+                }
+            })
+        }
+        column.addView(tabsRow)
 
-        // Short videos (Phoenix-style): real public video feeds.
-        val videosBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        column.addView(Ui.sectionHeader(this, "🎬 Short videos", theme,
-            action = "↻ Refresh") {
-            loadFeedSection(videosBox, isVideo = true, force = true)
-        })
-        column.addView(videosBox)
-        loadFeedSection(videosBox, isVideo = true, force = false)
-
-        // News (Phoenix-style): real refreshing RSS, Nigerian-first.
-        val newsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        column.addView(Ui.sectionHeader(this, "📰 News", theme,
-            action = "↻ Refresh") {
-            loadFeedSection(newsBox, isVideo = false, force = true)
-        })
-        column.addView(newsBox)
-        loadFeedSection(newsBox, isVideo = false, force = false)
+        val showVideos = feedTab == "For you" || feedTab == "Short video"
+        val showNews = feedTab != "Short video"
+        if (showVideos) {
+            val videosBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            column.addView(Ui.sectionHeader(this, "🎬 Short videos", theme,
+                action = "↻ Refresh") {
+                loadFeedSection(videosBox, isVideo = true, force = true)
+            })
+            column.addView(videosBox)
+            loadFeedSection(videosBox, isVideo = true, force = false)
+        }
+        if (showNews) {
+            val newsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            column.addView(Ui.sectionHeader(this,
+                if (feedTab == "For you") "📰 News" else "📰 $feedTab", theme,
+                action = "↻ Refresh") {
+                loadFeedSection(newsBox, isVideo = false, force = true)
+            })
+            column.addView(newsBox)
+            loadFeedSection(newsBox, isVideo = false, force = false)
+        }
 
         // Adaptive banner on home only (free tier, after consent).
         // Never over browsing content or the download FAB.
@@ -1437,15 +1659,31 @@ class MainActivity : Activity() {
             }
             return
         }
-        if (isVideo) {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (item in items.take(16)) row.addView(videoCard(item))
-            box.addView(HorizontalScrollView(this).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(row)
+        val visible = if (isVideo) items else items.filter {
+            UiDesign.feedMatches(feedTab, it.title, it.source)
+        }
+        if (visible.isEmpty()) {
+            box.addView(Ui.emptyState(this, "news", theme, cta = "↻ Refresh") {
+                loadFeedSection(box, isVideo = false, force = true)
             })
+            return
+        }
+        if (isVideo) {
+            // 2-column video card grid (Phoenix clean layout).
+            val grid = GridLayout(this).apply { columnCount = 2 }
+            for (item in visible.take(16)) {
+                val card = videoCard(item)
+                card.layoutParams = GridLayout.LayoutParams().apply {
+                    width = 0
+                    columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                    setMargins(Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 4),
+                        Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 8))
+                }
+                grid.addView(card)
+            }
+            box.addView(grid)
         } else {
-            for (item in items.take(20)) box.addView(newsRow(item))
+            for (item in visible.take(20)) box.addView(newsRow(item))
         }
     }
 
@@ -1511,12 +1749,11 @@ class MainActivity : Activity() {
             Ui.addPressScale(this)
             setOnClickListener { loadShortcut(item.link) }
         }
-        row.addView(thumbView(item.thumbnailUrl, 84, 56))
         val texts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
-            ).apply { leftMargin = Ui.dp(this@MainActivity, 10) }
+            ).apply { rightMargin = Ui.dp(this@MainActivity, 12) }
             addView(TextView(this@MainActivity).apply {
                 text = item.title
                 textSize = 15f
@@ -1536,6 +1773,7 @@ class MainActivity : Activity() {
             })
         }
         row.addView(texts)
+        row.addView(thumbView(item.thumbnailUrl, 104, 72))
         return row
     }
 
@@ -1546,7 +1784,7 @@ class MainActivity : Activity() {
             setPadding(Ui.dp(this@MainActivity, 8), Ui.dp(this@MainActivity, 8),
                 Ui.dp(this@MainActivity, 8), Ui.dp(this@MainActivity, 10))
             layoutParams = LinearLayout.LayoutParams(
-                Ui.dp(this@MainActivity, 176), ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply {
                 rightMargin = Ui.dp(this@MainActivity, 12)
                 bottomMargin = Ui.dp(this@MainActivity, 8)
@@ -1555,7 +1793,11 @@ class MainActivity : Activity() {
             setOnClickListener { loadShortcut(item.link) }
         }
         val thumbFrame = FrameLayout(this)
-        thumbFrame.addView(thumbView(item.thumbnailUrl, 160, 90))
+        thumbFrame.addView(thumbView(item.thumbnailUrl, 150, 84).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this@MainActivity, 84),
+            )
+        })
         thumbFrame.addView(TextView(this).apply {
             text = "▶"
             textSize = 20f

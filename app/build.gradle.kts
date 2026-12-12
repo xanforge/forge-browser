@@ -13,8 +13,8 @@ android {
         // (developed with the Infinix SMART 8 class of device in mind).
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "0.3.4"
+        versionCode = 8
+        versionName = "0.3.5"
     }
 
     buildFeatures {

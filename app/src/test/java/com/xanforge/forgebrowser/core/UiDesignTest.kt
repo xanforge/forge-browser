@@ -40,4 +40,12 @@ class UiDesignTest {
         assertTrue(UiDesign.ANIM_FADE_MS in 100..400)
         assertTrue(UiDesign.PRESS_SCALE in 0.9f..1f)
     }
+
+    @Test fun feedTabsFilter() {
+        assertEquals(5, UiDesign.FEED_TABS.size)
+        assertTrue(UiDesign.feedMatches("For you", "Anything", "BBC"))
+        assertTrue(UiDesign.feedMatches("Football", "Arsenal win", "Punch"))
+        assertTrue(!UiDesign.feedMatches("Football", "Senate passes bill", "Punch"))
+        assertTrue(UiDesign.feedMatches("Politics", "Governor speaks", "Vanguard"))
+    }
 }

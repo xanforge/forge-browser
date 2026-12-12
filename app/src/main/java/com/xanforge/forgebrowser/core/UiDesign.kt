@@ -70,6 +70,26 @@ object UiDesign {
     fun staggerDelayMs(index: Int): Long =
         (index.coerceAtLeast(0) * ANIM_STAGGER_MS).coerceAtMost(280L)
 
+    /** Phoenix-style home feed tabs (underline selector). */
+    val FEED_TABS = listOf("For you", "Short video", "Football", "Novel", "Politics")
+
+    /** Keyword filter for a feed tab; null = show everything. */
+    fun feedKeywords(tab: String): List<String>? = when (tab) {
+        "Football" -> listOf("football", "soccer", "premier league", "arsenal",
+            "chelsea", "liverpool", "manchester", "super eagles", "nigeria vs",
+            "champions league", "goal", "striker", "transfer")
+        "Politics" -> listOf("president", "senate", "governor", "election",
+            "tinubu", "assembly", "minister", "politic", "court", "party")
+        "Novel" -> listOf("novel", "book", "author", "story", "chapter", "literature")
+        else -> null
+    }
+
+    fun feedMatches(tab: String, title: String, source: String): Boolean {
+        val keys = feedKeywords(tab) ?: return true
+        val hay = (title + " " + source).lowercase()
+        return keys.any { it in hay }
+    }
+
     data class EmptyState(val icon: String, val title: String, val body: String)
 
     fun emptyState(kind: String): EmptyState = when (kind) {
