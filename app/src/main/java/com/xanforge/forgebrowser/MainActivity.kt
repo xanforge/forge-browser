@@ -937,21 +937,46 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Open a web URL in Forge: downloadable files download in-app. */
+    private fun openInForge(url: String) {
+        if (UrlRouter.isDownloadUrl(url)) {
+            startDownload(url, FileNames.fromUrl(url), activeTab)
+        } else {
+            loadUrlInActiveTab(url)
+        }
+    }
+
     /** Hand a non-web URL to another app, with web fallback + feedback. */
     private fun handleExternalUrl(url: String) {
         val decision = UrlRouter.decide(url)
         try {
             when (decision.action) {
                 RouteAction.INTENT_WITH_FALLBACK -> {
-                    val intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
-                    intent.addCategory(Intent.CATEGORY_BROWSABLE)
-                    intent.component = null
-                    intent.selector = null
-                    startActivity(intent)
+                    // Defence in depth: even if routing changes, a
+                    // browser package or web target never leaves Forge.
+                    val webTarget = UrlRouter.intentWebTarget(url)
+                        ?: decision.fallbackUrl
+                    if (UrlRouter.isBrowserPackage(UrlRouter.intentPackage(url)) ||
+                        (UrlRouter.intentPackage(url) == null &&
+                            webTarget != null)
+                    ) {
+                        if (webTarget != null) openInForge(webTarget)
+                        else Toast.makeText(
+                            this, "Staying in Forge", Toast.LENGTH_SHORT,
+                        ).show()
+                    } else {
+                        val intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+                        intent.addCategory(Intent.CATEGORY_BROWSABLE)
+                        intent.component = null
+                        intent.selector = null
+                        intent.setPackage(null)
+                        startActivity(intent)
+                    }
                 }
                 RouteAction.EXTERNAL_APP ->
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                RouteAction.LOAD_IN_WEBVIEW -> loadUrlInActiveTab(url)
+                RouteAction.LOAD_IN_WEBVIEW ->
+                    openInForge(decision.fallbackUrl ?: url)
                 RouteAction.RETRY -> activeTab.webView?.loadUrl(activeTab.url)
                 RouteAction.IGNORE_SILENT -> Unit
                 RouteAction.IGNORE_WITH_NOTICE ->
@@ -1608,7 +1633,7 @@ class MainActivity : Activity() {
             Triple("🎨", "Appearance", settings.theme.label),
             Triple("🔐", "Privacy & data", ""),
             Triple("🧹", "Clear browsing data…", "Choose"),
-            Triple("ℹ", "About Forge Browser", "v0.3.7"),
+            Triple("ℹ", "About Forge Browser", "v0.3.8"),
         )) { i ->
             if (i == 3) showClearData()
             else startActivity(Intent(this, SettingsActivity::class.java))
@@ -3436,6 +3461,15 @@ class MainActivity : Activity() {
         tab: BrowserTab,
         when_: DownloadWhen = DownloadWhen.NOW,
     ) {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            // blob:/data:/intent: must never be handed to another
+            // browser; blob files arrive via DownloadBridge instead.
+            Toast.makeText(
+                this, "That download stays in Forge but could not be read",
+                Toast.LENGTH_LONG,
+            ).show()
+            return
+        }
         if (!downloadsUnlocked()) {
             pendingDownload = { startDownload(url, suggestedName, tab, when_) }
             showUnlockSheet()
@@ -3542,6 +3576,7 @@ class MainActivity : Activity() {
             webView.settings.saveFormData = false
         }
         webView.addJavascriptInterface(MediaBridge(tab), "ForgeMedia")
+        webView.addJavascriptInterface(DownloadBridge(tab), "ForgeDownload")
         webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
                 if (tab.id == activeTab.id) {
@@ -3711,9 +3746,23 @@ class MainActivity : Activity() {
                 request: WebResourceRequest,
             ): Boolean {
                 val url = request.url.toString()
+                // Download links stay in Forge: intercept file links
+                // before the WebView (or an intent) can hand them to
+                // Chrome/another browser.
+                if (request.isForMainFrame && UrlRouter.isDownloadUrl(url)) {
+                    startDownload(url, FileNames.fromUrl(url), tab)
+                    return true
+                }
                 val decision = UrlRouter.decide(url)
                 return when (decision.action) {
                     RouteAction.LOAD_IN_WEBVIEW -> {
+                        // intent:// to a browser/web target: load or
+                        // download the real URL here, never externally.
+                        val fallback = decision.fallbackUrl
+                        if (fallback != null && fallback != url) {
+                            openInForge(fallback)
+                            return true
+                        }
                         if (request.isForMainFrame && settings.safeBrowsing &&
                             url.startsWith("http")
                         ) {
@@ -4007,9 +4056,38 @@ class MainActivity : Activity() {
             });}catch(e){}
             """.trimIndent()
         } else ""
-        if (dnt.isNotEmpty() || saver.isNotEmpty()) {
-            webView.evaluateJavascript("(function(){$dnt$saver})();", null)
-        }
+        // Intercept explicit download clicks (a[download], blob:/data:)
+        // so they download inside Forge instead of escaping to Chrome.
+        val dl = """
+            try{
+              if(!window.__forgeDl){
+                window.__forgeDl=true;
+                document.addEventListener('click',function(e){
+                  var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;
+                  if(!a) return;
+                  var href=a.href||'';
+                  var isBlob=href.indexOf('blob:')===0||href.indexOf('data:')===0;
+                  if(!a.hasAttribute('download')&&!isBlob) return;
+                  e.preventDefault(); e.stopPropagation();
+                  var name=a.getAttribute('download')||'';
+                  if(isBlob){
+                    fetch(href).then(function(r){return r.blob();}).then(function(b){
+                      if(b.size>67108864){ForgeDownload.onError('File too large for in-page download');return;}
+                      var fr=new FileReader();
+                      fr.onload=function(){
+                        var s=String(fr.result);
+                        ForgeDownload.saveBase64(name,b.type||'',s.substring(s.indexOf(',')+1));
+                      };
+                      fr.readAsDataURL(b);
+                    }).catch(function(){ForgeDownload.onError('Could not read that file in-page');});
+                  } else {
+                    ForgeDownload.onDownload(href,name);
+                  }
+                },true);
+              }
+            }catch(e){}
+        """.trimIndent()
+        webView.evaluateJavascript("(function(){$dnt$saver$dl})();", null)
     }
 
     private fun injectMediaScanner(webView: WebView) {
@@ -4064,6 +4142,80 @@ class MainActivity : Activity() {
             })();
         """.trimIndent()
         webView.evaluateJavascript(script, null)
+    }
+
+    inner class DownloadBridge(private val tab: BrowserTab) {
+        @JavascriptInterface
+        fun onDownload(url: String, name: String) {
+            runOnUiThread {
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    startDownload(
+                        url,
+                        name.takeIf { it.isNotBlank() } ?: FileNames.fromUrl(url),
+                        tab,
+                    )
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun saveBase64(name: String, mime: String, base64: String) {
+            Thread {
+                try {
+                    val bytes = android.util.Base64.decode(
+                        base64, android.util.Base64.DEFAULT,
+                    )
+                    if (bytes.size > 64 * 1024 * 1024) {
+                        runOnUiThread {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "File too large for in-page download",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                        return@Thread
+                    }
+                    val ext = mime.substringAfterLast('/', "")
+                        .takeIf { it.isNotBlank() && it.length <= 8 }
+                    val fileName = FileNames.unique(
+                        name.takeIf { it.isNotBlank() }
+                            ?: "download" + if (ext != null) ".$ext" else "",
+                        DownloadEngine.downloadDir().list()?.toList().orEmpty(),
+                    )
+                    val save = {
+                        java.io.File(DownloadEngine.downloadDir(), fileName)
+                            .writeBytes(bytes)
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Saved $fileName in Forge downloads",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                    runOnUiThread {
+                        if (downloadsUnlocked()) save() else {
+                            pendingDownload = { save() }
+                            showUnlockSheet()
+                        }
+                    }
+                } catch (t: Throwable) {
+                    CrashLog.record(this@MainActivity, "blob download", t)
+                    runOnUiThread {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Download failed in Forge",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun onError(message: String) {
+            runOnUiThread {
+                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     inner class MediaBridge(private val tab: BrowserTab) {

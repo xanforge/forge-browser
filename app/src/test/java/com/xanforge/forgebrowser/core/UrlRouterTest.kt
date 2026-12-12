@@ -82,6 +82,52 @@ class UrlRouterTest {
         }
     }
 
+    @Test fun downloadLinksDetected() {
+        for (url in listOf(
+            "https://example.com/app.apk", "https://x.com/f.zip?token=1",
+            "https://x.com/doc.PDF#page=2", "http://x.com/a.tar.gz",
+            "https://x.com/book.epub",
+        )) assertTrue(url, UrlRouter.isDownloadUrl(url))
+        for (url in listOf(
+            "https://x.com/watch?v=1", "https://x.com/video.mp4",
+            "https://x.com/page.html", "intent://x.com/f.apk#Intent;end",
+            "https://x.com/download",
+        )) assertFalse(url, UrlRouter.isDownloadUrl(url))
+    }
+
+    @Test fun chromeIntentStaysInForge() {
+        val url = "intent://example.com/app.apk#Intent;scheme=https;" +
+            "package=com.android.chrome;end"
+        val d = UrlRouter.decide(url)
+        assertEquals(RouteAction.LOAD_IN_WEBVIEW, d.action)
+        assertEquals("https://example.com/app.apk", d.fallbackUrl)
+        assertTrue(UrlRouter.isDownloadUrl(d.fallbackUrl!!))
+        assertTrue(UrlRouter.isBrowserPackage("com.android.chrome"))
+        assertFalse(UrlRouter.isBrowserPackage("com.twitter.android"))
+    }
+
+    @Test fun webIntentWithoutPackageStaysInForge() {
+        val url = "intent://example.com/page#Intent;scheme=https;end"
+        val d = UrlRouter.decide(url)
+        assertEquals(RouteAction.LOAD_IN_WEBVIEW, d.action)
+        assertEquals("https://example.com/page", d.fallbackUrl)
+    }
+
+    @Test fun genuineAppIntentStillHandsOff() {
+        val url = "intent://send?phone=123#Intent;scheme=whatsapp;" +
+            "package=com.whatsapp;end"
+        assertEquals(
+            RouteAction.INTENT_WITH_FALLBACK, UrlRouter.decide(url).action,
+        )
+    }
+
+    @Test fun chromeSchemeIgnoredWithNotice() {
+        assertEquals(
+            RouteAction.IGNORE_WITH_NOTICE,
+            UrlRouter.decide("googlechrome://navigate?url=https://x.com").action,
+        )
+    }
+
     @Test fun loginAndAppLinkHostsNotAdBlocked() {
         // Regression: blocking these hung "continue with / open in app" flows.
         for (host in listOf(

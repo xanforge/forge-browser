@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.8 — 2026-12-12
+Download links stay in Forge (Chrome escape fix).
+
+- **Download interception**: tapping a file link (APK/ZIP/PDF/
+  archives/docs/ebooks) now downloads inside Forge instead of
+  navigating out. Explicit `a[download]` and blob:/data: download
+  buttons are intercepted in-page and saved to Forge downloads
+  (blob files up to 64 MB).
+- **No silent Chrome handoff**: intent:// links naming Chrome or
+  another browser package, web-scheme intents, and googlechrome://
+  links load/download their target in Forge. Genuine app intents
+  (WhatsApp, tel:, mailto:) still hand off. Leaving Forge for
+  another browser only happens when the user explicitly picks
+  "Open in other browser" or enables an external download manager.
+- 131 unit tests passing. Ads gate unchanged.
+
 ## 0.3.7 — 2026-12-12
 Premium UI/UX + Status Saver auto-locate.
 

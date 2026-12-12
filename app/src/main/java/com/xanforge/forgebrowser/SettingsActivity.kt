@@ -273,7 +273,7 @@ class SettingsActivity : Activity() {
         section("About")
         column.addView(Ui.smallLabel(
             this,
-            "Forge Browser 0.3.7 by XanForge. AdMob ads + Chrome-parity pack + Phoenix-style downloader + " +
+            "Forge Browser 0.3.8 by XanForge. AdMob ads + Chrome-parity pack + Phoenix-style downloader + " +
                 "status saver, Titanium-style privacy/reader controls. " +
                 "Chrome extensions need a Chromium fork and are on the roadmap, " +
                 "not faked here. YouTube/DRM downloads are not offered " +

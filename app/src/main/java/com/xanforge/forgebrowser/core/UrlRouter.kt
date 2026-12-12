@@ -63,16 +63,93 @@ object UrlRouter {
         return scheme
     }
 
+    /** File extensions that are downloads, not pages to render. */
+    val DOWNLOAD_EXTENSIONS = setOf(
+        "apk", "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz",
+        "pdf", "epub", "mobi", "doc", "docx", "xls", "xlsx", "ppt",
+        "pptx", "odt", "ods", "csv", "exe", "msi", "dmg", "iso",
+        "bin", "deb", "rpm", "jar",
+    )
+
+    /**
+     * True for http(s) links to downloadable files. Forge intercepts
+     * these and downloads in-app instead of letting the navigation
+     * escape to Chrome/another browser. Playable media (mp4/webm/mp3)
+     * is excluded: those should play/detect in-page, and explicit
+     * a[download] clicks are intercepted separately.
+     */
+    fun isDownloadUrl(url: String): Boolean {
+        val scheme = schemeOf(url) ?: return false
+        if (scheme != "http" && scheme != "https") return false
+        val path = url.substringBefore('?').substringBefore('#')
+        val ext = path.substringAfterLast('.', "").lowercase()
+        return ext in DOWNLOAD_EXTENSIONS
+    }
+
+    /** Browser packages a page must never silently hand off to. */
+    val BROWSER_PACKAGES = setOf(
+        "com.android.chrome", "com.chrome.beta", "com.chrome.dev",
+        "org.mozilla.firefox", "org.mozilla.firefox_beta",
+        "com.opera.browser", "com.opera.mini.native",
+        "com.brave.browser", "com.microsoft.emmx",
+        "com.sec.android.app.sbrowser", "com.duckduckgo.mobile.android",
+        "com.vivaldi.browser", "com.kiwibrowser.browser",
+        "mark.via.gp", "com.yandex.browser", "com.ecosia.android",
+        "com.android.browser",
+    )
+
+    fun isBrowserPackage(pkg: String?): Boolean =
+        pkg != null && pkg.lowercase() in BROWSER_PACKAGES
+
+    /** scheme= named inside an intent:// fragment, if any. */
+    fun intentScheme(url: String): String? {
+        val fragment = url.substringAfter("#Intent;", "")
+        for (part in fragment.split(';')) {
+            if (part.startsWith("scheme=")) {
+                return part.substringAfter('=').lowercase()
+                    .takeIf { it.isNotBlank() }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Reconstruct the web target of an intent:// link whose inner
+     * scheme is http(s): intent://host/path#Intent;scheme=https;...
+     * becomes https://host/path. Null for genuine app intents.
+     */
+    fun intentWebTarget(url: String): String? {
+        val scheme = intentScheme(url) ?: return null
+        if (scheme != "http" && scheme != "https") return null
+        val rest = url.removePrefix("intent://").substringBefore("#Intent;")
+        if (rest.isBlank()) return null
+        return "$scheme://$rest"
+    }
+
     fun decide(url: String): RouteDecision {
         val scheme = schemeOf(url)
             ?: return RouteDecision(RouteAction.LOAD_IN_WEBVIEW)
         return when {
             scheme in WEB_SCHEMES -> RouteDecision(RouteAction.LOAD_IN_WEBVIEW)
             scheme == "forge-retry" -> RouteDecision(RouteAction.RETRY)
+            // A page trying to open Chrome (or any browser) stays in
+            // Forge: load/download the web target here instead. Only
+            // an explicit user "open in other browser" choice leaves.
+            scheme == "intent" && (isBrowserPackage(intentPackage(url)) ||
+                (intentPackage(url) == null &&
+                    intentWebTarget(url) != null)) -> RouteDecision(
+                RouteAction.LOAD_IN_WEBVIEW,
+                fallbackUrl = intentWebTarget(url) ?: intentFallbackUrl(url),
+            )
             scheme == "intent" -> RouteDecision(
                 RouteAction.INTENT_WITH_FALLBACK,
                 fallbackUrl = intentFallbackUrl(url),
             )
+            scheme == "googlechrome" || scheme == "chrome" ->
+                RouteDecision(
+                    RouteAction.IGNORE_WITH_NOTICE,
+                    notice = "Staying in Forge — that link tried to open Chrome",
+                )
             scheme in EXTERNAL_SCHEMES -> RouteDecision(RouteAction.EXTERNAL_APP)
             scheme == "javascript" || scheme == "blob" || scheme == "data" ->
                 RouteDecision(RouteAction.IGNORE_SILENT)
