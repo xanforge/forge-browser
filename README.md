@@ -205,4 +205,4 @@ Gradle itself, runs the unit tests, and builds a debug APK artifact.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Copyright (c) 2026 Godbless Niboro (XanForge).
+MIT — see [LICENSE](LICENSE). Copyright (c) 2026 Blxkhearted Xvn (XanForge).
