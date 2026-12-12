@@ -10,7 +10,7 @@ class AdBlockTest {
         assertTrue(AdBlock.isBlockedHost("doubleclick.net"))
         assertTrue(AdBlock.isBlockedHost("ads.doubleclick.net"))
         assertTrue(AdBlock.isBlockedHost("www.google-analytics.com"))
-        assertTrue(AdBlock.isBlockedHost("connect.facebook.net"))
+        assertFalse(AdBlock.isBlockedHost("connect.facebook.net")) // v0.3.2: login/app-link infra
     }
 
     @Test fun doesNotBlockNormalHosts() {

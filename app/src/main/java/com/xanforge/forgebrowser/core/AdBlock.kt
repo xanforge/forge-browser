@@ -14,8 +14,9 @@ object AdBlock {
         "doubleclick.net", "googlesyndication.com", "googleadservices.com",
         "googletagmanager.com", "google-analytics.com", "analytics.google.com",
         "adservice.google.com", "pagead2.googlesyndication.com",
-        // Meta / social trackers
-        "connect.facebook.net", "facebook.net", "graph.facebook.com",
+        // Social trackers (NOT graph.facebook.com/connect.facebook.net:
+        // blocking those hangs Facebook login + app-link flows)
+        
         "analytics.twitter.com", "ads-twitter.com", "static.ads-twitter.com",
         "snap.licdn.com", "px.ads.linkedin.com", "analytics.tiktok.com",
         "business-api.tiktok.com",
@@ -48,8 +49,9 @@ object AdBlock {
         "chartboost.com", "adcolony.com", "mopub.com", "ironsrc.com",
         "supersonicads.com", "tapjoy.com", "fyber.com", "smaato.net",
         "startapp.com", "admob.com", "ads.admob.com",
-        // Misc trackers
-        "branch.io", "app.link", "adjust.com", "appsflyer.com", "kochava.com",
+        // Misc trackers (branch.io/app.link/adjust/appsflyer deliberately
+        // NOT blocked: they power "open in app" deep links)
+         "kochava.com",
         "singular.net", "tenjin.io", "yandexmetrica.com", "mc.yandex.ru",
         "counter.yadro.ru", "top-fwz1.mail.ru", "bat.bing.com",
         "clarity.microsoft.com", "ads.microsoft.com", "c.bing.com",

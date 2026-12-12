@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.3.2 — 2026-12-12
+Crash/freeze fix from first device test ("browser stops when I click
+an app/site option"; "clicked the X option and the app force stopped").
+
+- **URL routing (`core/UrlRouter`)**: normal links load in-tab;
+  tel/sms/mailto/geo/market/whatsapp/telegram etc. hand off to apps;
+  `intent://` "open in app" links are parsed with their
+  `S.browser_fallback_url` (app missing → web fallback, never silent);
+  unknown schemes show a notice instead of swallowing the tap.
+  Subframe app-scheme loads ignored (ad/redirect noise).
+- **Renderer crash recovery**: `onRenderProcessGone` — heavy pages
+  (X) killing the renderer on low-RAM phones no longer force-stop
+  the whole app; tab recovers to home with a toast.
+- **Media scanner throttled/capped/deduped** (800 ms debounce, 60
+  URLs, no performance-entry dump): the old mutation-storm scanner
+  froze X/Facebook. Media merge is now thread-safe.
+- **Ad-block**: no per-request SharedPreferences writes on the
+  intercept thread; login/app-link infra hosts unblocked
+  (graph.facebook.com, connect.facebook.net, branch.io, app.link,
+  adjust, appsflyer) which hung "continue with / open in app" flows.
+- **Missing WebChromeClient handlers added**: JS alert/confirm/
+  prompt, file chooser (uploads), geolocation + permission prompts,
+  HTTP auth — pages using them previously hung or did nothing.
+- **Pop-ups**: `onCreateWindow` with no transport returns false
+  instead of stranding a blank tab. Shortcut/bookmark/headline
+  clicks are defensive (try/catch + routing, never crash).
+- 89 unit tests passing (11 new URL-routing tests). AdMob IDs and
+  the 3-ads download gate unchanged.
+
 ## 0.3.1 — 2026-12-12
 AdMob integration (account approved + identity verified).
 

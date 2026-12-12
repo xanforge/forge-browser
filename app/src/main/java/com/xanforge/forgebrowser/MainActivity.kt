@@ -32,7 +32,14 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.HttpAuthHandler
 import android.webkit.JavascriptInterface
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -79,6 +86,8 @@ import com.xanforge.forgebrowser.core.SiteSettings
 import com.xanforge.forgebrowser.core.SiteSettingsRules
 import com.xanforge.forgebrowser.core.Suggestion
 import com.xanforge.forgebrowser.core.UrlRisk
+import com.xanforge.forgebrowser.core.RouteAction
+import com.xanforge.forgebrowser.core.UrlRouter
 import com.xanforge.forgebrowser.core.UrlSafety
 import com.xanforge.forgebrowser.core.downloadMayStart
 import com.xanforge.forgebrowser.core.MonetizationConfig
@@ -133,11 +142,13 @@ class MainActivity : Activity() {
     private companion object {
         const val REQUEST_VOICE = 41
         const val REQUEST_DEFAULT_BROWSER = 42
+        const val REQUEST_FILE_CHOOSER = 43
     }
     private var homeView: ScrollView? = null
     private var homeBanner: com.google.android.gms.ads.AdView? = null
     private var adsReadyHandled = false
     private var pendingDownload: (() -> Unit)? = null
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private val seenCompletedIds = mutableSetOf<String>()
     private val downloadListener: () -> Unit = {
         runOnUiThread { onDownloadsChanged() }
@@ -202,6 +213,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        if (::settings.isInitialized) Prefs.save(this, settings)
         saveSession()
         super.onPause()
     }
@@ -399,6 +411,54 @@ class MainActivity : Activity() {
         }
         addressBar.setText(url)
         updateLockIcon()
+    }
+
+    /** Speed-dial/bookmark click: defensive — a bad shortcut must never crash. */
+    private fun loadShortcut(url: String) {
+        try {
+            if (UrlRouter.isLoadableShortcut(url)) {
+                loadUrlInActiveTab(url)
+            } else {
+                // Non-web shortcut (intent/app scheme): route it, don't load raw.
+                handleExternalUrl(url)
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Couldn't open that shortcut", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Hand a non-web URL to another app, with web fallback + feedback. */
+    private fun handleExternalUrl(url: String) {
+        val decision = UrlRouter.decide(url)
+        try {
+            when (decision.action) {
+                RouteAction.INTENT_WITH_FALLBACK -> {
+                    val intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+                    intent.addCategory(Intent.CATEGORY_BROWSABLE)
+                    intent.component = null
+                    intent.selector = null
+                    startActivity(intent)
+                }
+                RouteAction.EXTERNAL_APP ->
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                RouteAction.LOAD_IN_WEBVIEW -> loadUrlInActiveTab(url)
+                RouteAction.RETRY -> activeTab.webView?.loadUrl(activeTab.url)
+                RouteAction.IGNORE_SILENT -> Unit
+                RouteAction.IGNORE_WITH_NOTICE ->
+                    Toast.makeText(this, decision.notice, Toast.LENGTH_LONG).show()
+            }
+        } catch (e: Exception) {
+            // App not installed / not launchable: web fallback or honest toast.
+            val fallback = decision.fallbackUrl
+            if (!fallback.isNullOrBlank()) {
+                loadUrlInActiveTab(fallback)
+            } else {
+                Toast.makeText(
+                    this, "That app isn't installed on this phone",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
     }
 
     private fun openTab(url: String, incognito: Boolean = false) {
@@ -661,7 +721,7 @@ class MainActivity : Activity() {
                     maxLines = 1
                     setTextColor(Ui.text(theme))
                 })
-                setOnClickListener { loadUrlInActiveTab(dial.url) }
+                setOnClickListener { loadShortcut(dial.url) }
                 setOnLongClickListener {
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle(dial.title)
@@ -686,7 +746,7 @@ class MainActivity : Activity() {
             column.addView(Ui.label(this, "🔖 Bookmarks", theme))
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (bm in bookmarks.take(12)) {
-                row.addView(Ui.button(this, bm.title.take(18)) { loadUrlInActiveTab(bm.url) })
+                row.addView(Ui.button(this, bm.title.take(18)) { loadShortcut(bm.url) })
             }
             column.addView(HorizontalScrollView(this).apply { addView(row) })
         }
@@ -766,7 +826,7 @@ class MainActivity : Activity() {
                 setTextColor(Ui.text(theme))
                 setPadding(Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 8),
                     Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 8))
-                setOnClickListener { loadUrlInActiveTab(link) }
+                setOnClickListener { loadShortcut(link) }
             })
         }
     }
@@ -1404,6 +1464,18 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_FILE_CHOOSER) {
+            val uris = when {
+                resultCode != RESULT_OK -> null
+                data?.clipData != null -> Array(data.clipData!!.itemCount) {
+                    data.clipData!!.getItemAt(it).uri
+                }
+                data?.data != null -> arrayOf(data.data!!)
+                else -> null
+            }
+            fileChooserCallback?.onReceiveValue(uris)
+            fileChooserCallback = null
+        }
         if (requestCode == REQUEST_VOICE && resultCode == RESULT_OK) {
             val spoken = data
                 ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
@@ -1460,6 +1532,10 @@ class MainActivity : Activity() {
 
     private fun onMediaDetected(tab: BrowserTab, candidates: List<MediaCandidate>) {
         if (candidates.isEmpty()) return
+        synchronized(tab) { onMediaDetectedLocked(tab, candidates) }
+    }
+
+    private fun onMediaDetectedLocked(tab: BrowserTab, candidates: List<MediaCandidate>) {
         val merged = MediaSniffer.merge(tab.detectedMedia, candidates)
             .filter { it.isPlayableMedia }
             .take(40)
@@ -1631,10 +1707,119 @@ class MainActivity : Activity() {
                 val newWebView = createWebView(newTab)
                 newTab.webView = newWebView
                 val transport = resultMsg?.obj as? WebView.WebViewTransport
-                transport?.webView = newWebView
-                resultMsg?.sendToTarget()
+                if (transport == null || resultMsg == null) {
+                    // No transport: returning true would strand the user on a
+                    // blank tab and the clicked link would appear dead.
+                    tabs.remove(newTab)
+                    return false
+                }
+                transport.webView = newWebView
+                resultMsg.sendToTarget()
                 switchToTab(tabs.lastIndex)
                 return true
+            }
+
+            // JS dialogs: without these, alert/confirm/prompt pages hang.
+            override fun onJsAlert(
+                view: WebView, url: String, message: String, result: JsResult,
+            ): Boolean {
+                AlertDialog.Builder(this@MainActivity)
+                    .setMessage(message)
+                    .setPositiveButton("OK") { _, _ -> result.confirm() }
+                    .setOnCancelListener { result.cancel() }
+                    .show()
+                return true
+            }
+
+            override fun onJsConfirm(
+                view: WebView, url: String, message: String, result: JsResult,
+            ): Boolean {
+                AlertDialog.Builder(this@MainActivity)
+                    .setMessage(message)
+                    .setPositiveButton("OK") { _, _ -> result.confirm() }
+                    .setNegativeButton("Cancel") { _, _ -> result.cancel() }
+                    .setOnCancelListener { result.cancel() }
+                    .show()
+                return true
+            }
+
+            override fun onJsPrompt(
+                view: WebView, url: String, message: String,
+                defaultValue: String?, result: JsPromptResult,
+            ): Boolean {
+                val input = EditText(this@MainActivity).apply {
+                    setText(defaultValue.orEmpty())
+                }
+                AlertDialog.Builder(this@MainActivity)
+                    .setMessage(message)
+                    .setView(input)
+                    .setPositiveButton("OK") { _, _ ->
+                        result.confirm(input.text.toString())
+                    }
+                    .setNegativeButton("Cancel") { _, _ -> result.cancel() }
+                    .setOnCancelListener { result.cancel() }
+                    .show()
+                return true
+            }
+
+            // File inputs: without this, upload buttons do nothing.
+            override fun onShowFileChooser(
+                webView: WebView,
+                filePathCallback: ValueCallback<Array<Uri>>,
+                fileChooserParams: FileChooserParams,
+            ): Boolean {
+                fileChooserCallback?.onReceiveValue(null)
+                fileChooserCallback = filePathCallback
+                val intent = runCatching { fileChooserParams.createIntent() }
+                    .getOrElse {
+                        Intent(Intent.ACTION_GET_CONTENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                        }
+                    }
+                return try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, REQUEST_FILE_CHOOSER)
+                    true
+                } catch (e: Exception) {
+                    fileChooserCallback = null
+                    filePathCallback.onReceiveValue(null)
+                    Toast.makeText(
+                        this@MainActivity, "No file picker app found",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    false
+                }
+            }
+
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String,
+                callback: GeolocationPermissions.Callback,
+            ) {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Location request")
+                    .setMessage("$origin wants your location. Allow?")
+                    .setPositiveButton("Allow") { _, _ ->
+                        callback.invoke(origin, true, false)
+                    }
+                    .setNegativeButton("Block") { _, _ ->
+                        callback.invoke(origin, false, false)
+                    }
+                    .setOnCancelListener { callback.invoke(origin, false, false) }
+                    .show()
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val resources = request.resources.joinToString(", ") {
+                    it.substringAfterLast('.').lowercase()
+                }
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Site permission")
+                    .setMessage("${request.origin} wants: $resources. Allow?")
+                    .setPositiveButton("Allow") { _, _ -> request.grant(request.resources) }
+                    .setNegativeButton("Block") { _, _ -> request.deny() }
+                    .setOnCancelListener { request.deny() }
+                    .show()
             }
         }
         webView.webViewClient = object : WebViewClient() {
@@ -1642,29 +1827,42 @@ class MainActivity : Activity() {
                 view: WebView,
                 request: WebResourceRequest,
             ): Boolean {
-                val uri = request.url
-                val scheme = uri.scheme?.lowercase()
-                if (scheme == "http" || scheme == "https") {
-                    if (request.isForMainFrame && settings.safeBrowsing) {
-                        val verdict = UrlSafety.assess(uri.toString())
-                        if (verdict.risk == UrlRisk.DANGEROUS &&
-                            tab.safetyApprovedHost != AdBlock.hostOf(uri.toString())
+                val url = request.url.toString()
+                val decision = UrlRouter.decide(url)
+                return when (decision.action) {
+                    RouteAction.LOAD_IN_WEBVIEW -> {
+                        if (request.isForMainFrame && settings.safeBrowsing &&
+                            url.startsWith("http")
                         ) {
-                            showSafetyWarning(uri.toString(), verdict.reasons)
-                            return true
+                            val verdict = UrlSafety.assess(url)
+                            if (verdict.risk == UrlRisk.DANGEROUS &&
+                                tab.safetyApprovedHost != AdBlock.hostOf(url)
+                            ) {
+                                showSafetyWarning(url, verdict.reasons)
+                                return true
+                            }
                         }
+                        false // WebView loads it — normal link behaviour
                     }
-                    return false
-                }
-                if (scheme == "forge-retry") {
-                    view.loadUrl(tab.url)
-                    return true
-                }
-                return try {
-                    startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    true
-                } catch (e: Exception) {
-                    true
+                    RouteAction.RETRY -> {
+                        view.loadUrl(tab.url)
+                        true
+                    }
+                    RouteAction.IGNORE_SILENT -> true
+                    RouteAction.IGNORE_WITH_NOTICE -> {
+                        Toast.makeText(
+                            this@MainActivity, decision.notice, Toast.LENGTH_LONG,
+                        ).show()
+                        true
+                    }
+                    RouteAction.EXTERNAL_APP,
+                    RouteAction.INTENT_WITH_FALLBACK -> {
+                        // Only hand off main-frame user navigations; subframe
+                        // app-scheme loads are ad/redirect noise — ignore them
+                        // instead of yanking the user into another app.
+                        if (request.isForMainFrame) handleExternalUrl(url)
+                        true
+                    }
                 }
             }
 
@@ -1679,9 +1877,16 @@ class MainActivity : Activity() {
                         settings.adBlockAllowlist, request.isForMainFrame,
                     )
                 ) {
+                    // Count in memory only: this runs on a background thread
+                    // per subresource — SharedPreferences writes here caused
+                    // jank/stalls on heavy pages (X/Facebook). Persisted in
+                    // onPause via Prefs.save(settings).
                     tab.blockedOnPage++
-                    Prefs.bumpBlocked(this@MainActivity)
-                    settings = settings.copy(blockedCount = settings.blockedCount + 1)
+                    synchronized(this@MainActivity) {
+                        settings = settings.copy(
+                            blockedCount = settings.blockedCount + 1,
+                        )
+                    }
                     return WebResourceResponse(
                         "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)),
                     )
@@ -1754,6 +1959,56 @@ class MainActivity : Activity() {
                     </body></html>
                 """.trimIndent()
                 view.loadDataWithBaseURL("forge-retry://", html, "text/html", "utf-8", null)
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView,
+                detail: RenderProcessGoneDetail,
+            ): Boolean {
+                // Heavy pages (X) can kill the renderer on low-RAM phones.
+                // Without this override Android kills the whole app
+                // ("force stopped"). Recover the tab instead.
+                runOnUiThread {
+                    val wasActive = tab.id == activeTab.id
+                    (view.parent as? ViewGroup)?.removeView(view)
+                    runCatching { view.destroy() }
+                    tab.webView = null
+                    tab.detectedMedia = emptyList()
+                    Toast.makeText(
+                        this@MainActivity,
+                        "That page crashed and was recovered — tap to reload",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    if (wasActive) showHome()
+                }
+                return true
+            }
+
+            override fun onReceivedHttpAuthRequest(
+                view: WebView,
+                handler: HttpAuthHandler,
+                host: String,
+                realm: String,
+            ) {
+                val user = EditText(this@MainActivity).apply { hint = "Username" }
+                val pass = EditText(this@MainActivity).apply {
+                    hint = "Password"
+                    inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                        android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                }
+                val box = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(user); addView(pass)
+                }
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Sign in to $host")
+                    .setView(box)
+                    .setPositiveButton("Sign in") { _, _ ->
+                        handler.proceed(user.text.toString(), pass.text.toString())
+                    }
+                    .setNegativeButton("Cancel") { _, _ -> handler.cancel() }
+                    .setOnCancelListener { handler.cancel() }
+                    .show()
             }
 
             override fun onReceivedSslError(
@@ -1829,33 +2084,48 @@ class MainActivity : Activity() {
     }
 
     private fun injectMediaScanner(webView: WebView) {
+        // v0.3.2: throttled + capped. The old scanner fired on EVERY DOM
+        // mutation with every performance entry joined — on X/Facebook
+        // that mutation storm froze/crashed low-RAM phones.
         val script = """
             (function() {
               if (window.__forgeScanner) { window.__forgeScan(); return; }
               window.__forgeScanner = true;
+              var lastSent = '';
+              var pending = false;
               window.__forgeScan = function() {
-                var urls = [];
-                try {
-                  document.querySelectorAll('video, audio, source').forEach(function(el) {
-                    var u = el.currentSrc || el.src;
-                    if (u && u.indexOf('blob:') !== 0) urls.push(u);
-                  });
-                  document.querySelectorAll(
-                    'meta[property="og:video"],meta[property="og:video:url"],' +
-                    'meta[property="og:video:secure_url"],meta[name="twitter:player:stream"]'
-                  ).forEach(function(m) { if (m.content) urls.push(m.content); });
-                  performance.getEntriesByType('resource').forEach(function(r) {
-                    urls.push(r.name);
-                  });
-                } catch (e) {}
-                if (urls.length) ForgeMedia.onMedia(urls.join('\n'));
+                if (pending) return;
+                pending = true;
+                setTimeout(function() {
+                  pending = false;
+                  var seen = {}, urls = [];
+                  function push(u) {
+                    if (u && u.indexOf('blob:') !== 0 && !seen[u] && urls.length < 60) {
+                      seen[u] = 1; urls.push(u);
+                    }
+                  }
+                  try {
+                    document.querySelectorAll('video, audio, source').forEach(function(el) {
+                      push(el.currentSrc || el.src);
+                    });
+                    document.querySelectorAll(
+                      'meta[property="og:video"],meta[property="og:video:url"],' +
+                      'meta[property="og:video:secure_url"],meta[name="twitter:player:stream"]'
+                    ).forEach(function(m) { push(m.content); });
+                  } catch (e) {}
+                  var joined = urls.join('\n');
+                  if (joined && joined !== lastSent) {
+                    lastSent = joined;
+                    ForgeMedia.onMedia(joined);
+                  }
+                }, 800);
               };
               window.__forgeScan();
               try {
                 new MutationObserver(function() { window.__forgeScan(); })
                   .observe(document.documentElement, {childList: true, subtree: true});
               } catch (e) {}
-              setInterval(window.__forgeScan, 3000);
+              setInterval(window.__forgeScan, 5000);
             })();
         """.trimIndent()
         webView.evaluateJavascript(script, null)
