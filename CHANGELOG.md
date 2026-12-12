@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.3.0 — 2026-12-12
+"Chrome features" pack (final touch before AdMob integration).
+
+- **Omnibox**: history/bookmark/speed-dial suggestions ranked
+  Chrome-style + live search-engine suggestions (toggleable), lock
+  icon (🔒/⚠/⛔) with site-info dialog, localhost/IP/port handling,
+  voice search (🎤, speech-recognizer intent).
+- **Tabs**: duplicate, close-all, recently-closed restore (persisted),
+  named tab groups, tab count.
+- **Reading list / offline**: Save for later + reading list
+  (open/mark-read/remove), save page offline as .mht and reopen
+  offline, print / save as PDF (PrintManager).
+- **Share tools**: share via QR code (own QR encoder, byte mode EC-M
+  v1–10, generated on-device — verified scannable), page screenshot
+  (save + share), favicon home-screen shortcuts.
+- **Site settings**: per-host JavaScript/cookies/images/pop-ups/
+  desktop overrides persisted; clear browsing data with time ranges
+  (last hour / 24 hours / all time).
+- **Safety**: on-device deceptive-URL heuristics (@-trick, punycode,
+  raw-IP hosts, brand-on-wrong-domain incl. Nigerian banks/fintechs,
+  harvest wording) with warning interstitial. Heuristic only — not
+  Google Safe Browsing, labelled as such.
+- **Media/downloads**: picture-in-picture, download-now vs
+  later-on-Wi-Fi choice in the media picker wired to the queue policy.
+- **Default browser**: RoleManager BROWSER request (API 29+,
+  settings fallback), VIEW/BROWSABLE + SEND share-target intents.
+- **Accessibility/polish**: force-dark web contents, zoom-controls
+  setting, text-selection Search/Translate/Share actions.
+- **Passwords**: no vault built (security-sensitive); Android Autofill
+  enabled for password managers, documented as roadmap.
+- 70 unit tests passing (16 new). APK ~918 KB, still no ad SDK/IDs.
+
 ## 0.2.0 — 2026-12-12
 From first on-device feedback ("no logo; download button whenever
 there's a video — X, YouTube, TikTok, Facebook, other websites").

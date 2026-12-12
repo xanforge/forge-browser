@@ -15,6 +15,7 @@ class BrowserTab(
     var url: String = HOME_URL,
     var title: String = "New tab",
     var incognito: Boolean = false,
+    var group: String? = null,
 ) {
     var webView: WebView? = null
 
@@ -23,6 +24,12 @@ class BrowserTab(
 
     /** Ads/trackers blocked on the current page. */
     var blockedOnPage: Int = 0
+
+    /** Favicon captured from the page, for shortcuts/tab polish. */
+    var favicon: android.graphics.Bitmap? = null
+
+    /** Host the user already approved past a safety warning this session. */
+    var safetyApprovedHost: String? = null
 
     val isHome: Boolean get() = url == HOME_URL
 

@@ -25,6 +25,14 @@ accounts, no analytics, no advertising SDKs, and no tracking.
 - Home-page headlines are fetched from public BBC/Al Jazeera RSS feeds
   and cached on-device; no personal data is sent with those requests
   beyond a normal web request.
+- Reading list, recently-closed tabs, per-site settings, and pages
+  you save offline are also stored only on your phone.
+- **Search suggestions:** if enabled, text you type in the address bar
+  is sent to your chosen search engine to fetch suggestions (as in
+  Chrome). Turn it off in Settings → Search suggestions; local
+  history/bookmark suggestions never leave the device.
+- **Passwords:** Forge stores no passwords or credentials. Android
+  Autofill is enabled so your own password manager can fill logins.
 - Clearing the app's data or uninstalling removes this local data.
 
 ## Network access

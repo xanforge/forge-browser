@@ -13,7 +13,12 @@ import com.xanforge.forgebrowser.core.AppTheme
 import com.xanforge.forgebrowser.core.Bookmark
 import com.xanforge.forgebrowser.core.DialRules
 import com.xanforge.forgebrowser.core.HistoryEntry
+import com.xanforge.forgebrowser.core.ClosedTab
+import com.xanforge.forgebrowser.core.ReadingItem
+import com.xanforge.forgebrowser.core.ReadingListRules
 import com.xanforge.forgebrowser.core.SearchEngine
+import com.xanforge.forgebrowser.core.SiteSettings
+import com.xanforge.forgebrowser.core.SiteSettingsRules
 import com.xanforge.forgebrowser.core.SpeedDial
 import com.xanforge.forgebrowser.core.StoreCodec
 import java.io.File
@@ -45,6 +50,11 @@ object Prefs {
             externalDownloadManager = p.getBoolean("external_dm", false),
             restoreSession = p.getBoolean("restore_session", true),
             wifiOnlyDownloads = p.getBoolean("wifi_only", false),
+            forceDarkWeb = p.getBoolean("force_dark_web", false),
+            zoomControls = p.getBoolean("zoom_controls", false),
+            safeBrowsing = p.getBoolean("safe_browsing", true),
+            omniboxSuggestions = p.getBoolean("omnibox_suggestions", true),
+            searchSuggestions = p.getBoolean("search_suggestions", true),
         )
     }
 
@@ -66,6 +76,11 @@ object Prefs {
             .putBoolean("external_dm", s.externalDownloadManager)
             .putBoolean("restore_session", s.restoreSession)
             .putBoolean("wifi_only", s.wifiOnlyDownloads)
+            .putBoolean("force_dark_web", s.forceDarkWeb)
+            .putBoolean("zoom_controls", s.zoomControls)
+            .putBoolean("safe_browsing", s.safeBrowsing)
+            .putBoolean("omnibox_suggestions", s.omniboxSuggestions)
+            .putBoolean("search_suggestions", s.searchSuggestions)
             .apply()
     }
 
@@ -140,6 +155,37 @@ object Stores {
 
     fun saveSession(ctx: Context, urls: List<String>) =
         write(ctx, "session.txt", StoreCodec.encodeSession(urls))
+
+    // v0.3 stores
+    fun readingList(ctx: Context): List<ReadingItem> =
+        ReadingListRules.decode(read(ctx, "reading.tsv"))
+
+    fun saveReadingList(ctx: Context, items: List<ReadingItem>) =
+        write(ctx, "reading.tsv", ReadingListRules.encode(items))
+
+    fun siteSettings(ctx: Context): List<SiteSettings> =
+        SiteSettingsRules.decode(read(ctx, "site_settings.tsv"))
+
+    fun saveSiteSettings(ctx: Context, items: List<SiteSettings>) =
+        write(ctx, "site_settings.tsv", SiteSettingsRules.encode(items))
+
+    fun closedTabs(ctx: Context): List<ClosedTab> =
+        read(ctx, "closed_tabs.tsv").lines().mapNotNull { line ->
+            val parts = line.split('\t')
+            if (parts.size < 3 || parts[0].isBlank()) null
+            else ClosedTab(
+                StoreCodec.unescape(parts[0]), StoreCodec.unescape(parts[1]),
+                parts[2].toLongOrNull() ?: 0L,
+            )
+        }
+
+    fun saveClosedTabs(ctx: Context, items: List<ClosedTab>) =
+        write(
+            ctx, "closed_tabs.tsv",
+            items.joinToString("\n") {
+                "${StoreCodec.escape(it.url)}\t${StoreCodec.escape(it.title)}\t${it.closedAtMs}"
+            },
+        )
 }
 
 /** Forge theme colours + tiny view helpers (no AndroidX, programmatic UI). */

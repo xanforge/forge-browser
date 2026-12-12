@@ -14,10 +14,10 @@ data class Bookmark(val url: String, val title: String, val addedAtMs: Long)
 data class SpeedDial(val url: String, val title: String)
 
 object StoreCodec {
-    private fun esc(s: String): String =
+    fun escape(s: String): String =
         s.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "")
 
-    private fun unesc(s: String): String {
+    fun unescape(s: String): String {
         val out = StringBuilder()
         var i = 0
         while (i < s.length) {
@@ -37,39 +37,39 @@ object StoreCodec {
     }
 
     fun encodeHistory(entries: List<HistoryEntry>): String =
-        entries.joinToString("\n") { "${esc(it.url)}\t${esc(it.title)}\t${it.visitedAtMs}" }
+        entries.joinToString("\n") { "${escape(it.url)}\t${escape(it.title)}\t${it.visitedAtMs}" }
 
     fun decodeHistory(text: String): List<HistoryEntry> =
         text.lines().mapNotNull { line ->
             val p = line.split('\t')
             if (p.size < 3 || p[0].isBlank()) null
-            else HistoryEntry(unesc(p[0]), unesc(p[1]), p[2].toLongOrNull() ?: 0L)
+            else HistoryEntry(unescape(p[0]), unescape(p[1]), p[2].toLongOrNull() ?: 0L)
         }
 
     fun encodeBookmarks(items: List<Bookmark>): String =
-        items.joinToString("\n") { "${esc(it.url)}\t${esc(it.title)}\t${it.addedAtMs}" }
+        items.joinToString("\n") { "${escape(it.url)}\t${escape(it.title)}\t${it.addedAtMs}" }
 
     fun decodeBookmarks(text: String): List<Bookmark> =
         text.lines().mapNotNull { line ->
             val p = line.split('\t')
             if (p.size < 3 || p[0].isBlank()) null
-            else Bookmark(unesc(p[0]), unesc(p[1]), p[2].toLongOrNull() ?: 0L)
+            else Bookmark(unescape(p[0]), unescape(p[1]), p[2].toLongOrNull() ?: 0L)
         }
 
     fun encodeDials(items: List<SpeedDial>): String =
-        items.joinToString("\n") { "${esc(it.url)}\t${esc(it.title)}" }
+        items.joinToString("\n") { "${escape(it.url)}\t${escape(it.title)}" }
 
     fun decodeDials(text: String): List<SpeedDial> =
         text.lines().mapNotNull { line ->
             val p = line.split('\t')
             if (p.isEmpty() || p[0].isBlank()) null
-            else SpeedDial(unesc(p[0]), unesc(p.getOrElse(1) { p[0] }))
+            else SpeedDial(unescape(p[0]), unescape(p.getOrElse(1) { p[0] }))
         }
 
-    fun encodeSession(urls: List<String>): String = urls.joinToString("\n") { esc(it) }
+    fun encodeSession(urls: List<String>): String = urls.joinToString("\n") { escape(it) }
 
     fun decodeSession(text: String): List<String> =
-        text.lines().map { unesc(it) }.filter { it.isNotBlank() }
+        text.lines().map { unescape(it) }.filter { it.isNotBlank() }
 }
 
 /** History rules: newest first, consecutive duplicates collapsed, capped. */

@@ -41,9 +41,11 @@ Bundled ad/tracker blocker, lite mode that blocks images/autoplay,
 incognito tabs, reader mode, pop-up blocker, Do Not Track.
 
 **A real browser, kept light**
-Tabs with session restore, history, bookmarks, speed-dial home with
-headlines, desktop mode, dark/light themes — under 1 MB, no accounts,
-no tracking, no data collection.
+Tabs with groups + session restore, omnibox suggestions, history,
+bookmarks, reading list, offline pages, QR sharing, voice search,
+picture-in-picture, speed-dial home with headlines, desktop mode,
+dark/light themes — under 1 MB, no accounts, no tracking, no data
+collection.
 
 **Forge Pro (coming soon)**
 More simultaneous downloads, media quality picker, Wi-Fi/off-peak

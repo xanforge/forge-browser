@@ -12,7 +12,7 @@ architecture only.
   button, status saver, ad-block, reader mode, 2 concurrent downloads,
   pause/resume). Pro gates unchanged: up to 8 concurrent downloads,
   media quality picker, HLS downloads, Wi-Fi/off-peak scheduling,
-  ad-free. The Phoenix/Titanium feature merge (0.2.0) is all free-tier
+  ad-free. The Phoenix/Titanium merge (0.2.0) and Chrome-parity pack (0.3.0) are all free-tier
   value; ad slots remain off with no AdMob SDK or unit IDs.
 - A "⭐ Forge Pro" upsell dialog listing benefits with a placeholder
   price (₦1,500 one-time) and a waitlist button. **No payment flow.**

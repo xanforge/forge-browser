@@ -9,7 +9,18 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
+import android.app.PictureInPictureParams
+import android.app.role.RoleManager
+import android.content.ActivityNotFoundException
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.print.PrintManager
+import android.speech.RecognizerIntent
+import android.util.Rational
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
 import android.net.Uri
@@ -31,6 +42,7 @@ import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -38,6 +50,7 @@ import android.widget.GridLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
@@ -53,12 +66,28 @@ import com.xanforge.forgebrowser.core.HistoryRules
 import com.xanforge.forgebrowser.core.MediaCandidate
 import com.xanforge.forgebrowser.core.MediaSniffer
 import com.xanforge.forgebrowser.core.MediaSource
+import com.xanforge.forgebrowser.core.ClearDataRules
+import com.xanforge.forgebrowser.core.ClearRange
+import com.xanforge.forgebrowser.core.ClosedTab
+import com.xanforge.forgebrowser.core.ClosedTabRules
+import com.xanforge.forgebrowser.core.DownloadWhen
 import com.xanforge.forgebrowser.core.MediaType
+import com.xanforge.forgebrowser.core.Omnibox
+import com.xanforge.forgebrowser.core.QrCode
+import com.xanforge.forgebrowser.core.ReadingListRules
+import com.xanforge.forgebrowser.core.SiteSettings
+import com.xanforge.forgebrowser.core.SiteSettingsRules
+import com.xanforge.forgebrowser.core.Suggestion
+import com.xanforge.forgebrowser.core.UrlRisk
+import com.xanforge.forgebrowser.core.UrlSafety
+import com.xanforge.forgebrowser.core.downloadMayStart
 import com.xanforge.forgebrowser.core.MonetizationConfig
 import com.xanforge.forgebrowser.core.ReaderText
 import com.xanforge.forgebrowser.core.RssParser
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -91,6 +120,17 @@ class MainActivity : Activity() {
     private lateinit var downloadFab: Button
     private lateinit var findBar: LinearLayout
     private lateinit var findInput: EditText
+    private lateinit var lockButton: Button
+    private lateinit var suggestionsList: ListView
+    private lateinit var suggestionsAdapter: ArrayAdapter<String>
+    private var currentSuggestions: List<Suggestion> = emptyList()
+    private var closedTabs: List<ClosedTab> = emptyList()
+    private var suppressSuggestions = false
+
+    private companion object {
+        const val REQUEST_VOICE = 41
+        const val REQUEST_DEFAULT_BROWSER = 42
+    }
     private var homeView: ScrollView? = null
 
     private val activeTab: BrowserTab get() = tabs[activeTabIndex]
@@ -99,6 +139,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = Prefs.settings(this)
+        closedTabs = Stores.closedTabs(this)
         DownloadEngine.init(this)
         CookieManager.getInstance().setAcceptCookie(settings.cookiesEnabled)
         if (Build.VERSION.SDK_INT >= 33) {
@@ -106,6 +147,8 @@ class MainActivity : Activity() {
         }
         buildUi()
         val startUrl = intent?.dataString
+            ?: intent?.getStringExtra(Intent.EXTRA_TEXT)
+                ?.let { Regex("https?://\\S+").find(it)?.value }
         when {
             startUrl != null -> openTab(startUrl)
             settings.restoreSession && Stores.session(this).isNotEmpty() -> {
@@ -118,7 +161,10 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.dataString?.let { openTab(it) }
+        val url = intent.dataString
+            ?: intent.getStringExtra(Intent.EXTRA_TEXT)
+                ?.let { Regex("https?://\\S+").find(it)?.value }
+        url?.let { openTab(it) }
     }
 
     override fun onResume() {
@@ -194,10 +240,20 @@ class MainActivity : Activity() {
                 } else false
             }
             setOnFocusChangeListener { _, hasFocus ->
-                if (hasFocus) selectAll()
+                if (hasFocus) selectAll() else hideSuggestions()
             }
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun afterTextChanged(t: android.text.Editable?) {
+                    if (!suppressSuggestions && hasFocus()) updateSuggestions(t?.toString().orEmpty())
+                }
+                override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, n: Int) {}
+                override fun onTextChanged(c: CharSequence?, a: Int, b: Int, n: Int) {}
+            })
         }
+        lockButton = toolButton("🔥") { showSiteInfo() }
+        toolbar.addView(lockButton)
         toolbar.addView(addressBar)
+        toolbar.addView(toolButton("🎤") { startVoiceSearch() })
 
         tabButton = toolButton("1") { showTabPicker() }
         toolbar.addView(tabButton)
@@ -250,7 +306,21 @@ class MainActivity : Activity() {
             setOnClickListener { showMediaPicker(activeTab.detectedMedia) }
         }
 
+        suggestionsAdapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf())
+        suggestionsList = ListView(this).apply {
+            adapter = suggestionsAdapter
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this@MainActivity, 320),
+            )
+            setOnItemClickListener { _, _, pos, _ ->
+                val suggestion = currentSuggestions.getOrNull(pos) ?: return@setOnItemClickListener
+                hideSuggestions()
+                loadUrlInActiveTab(suggestion.url)
+            }
+        }
         root.addView(toolbar)
+        root.addView(suggestionsList)
         root.addView(progressBar)
         root.addView(findBar)
         root.addView(webContainer)
@@ -278,8 +348,16 @@ class MainActivity : Activity() {
         loadUrlInActiveTab(url)
     }
 
-    private fun loadUrlInActiveTab(url: String) {
+    private fun loadUrlInActiveTab(url: String, safetyChecked: Boolean = false) {
         val tab = activeTab
+        if (!safetyChecked && settings.safeBrowsing && url.startsWith("http")) {
+            val verdict = UrlSafety.assess(url)
+            val host = AdBlock.hostOf(url)
+            if (verdict.risk == UrlRisk.DANGEROUS && tab.safetyApprovedHost != host) {
+                showSafetyWarning(url, verdict.reasons)
+                return
+            }
+        }
         tab.url = url
         tab.detectedMedia = emptyList()
         updateFab()
@@ -297,6 +375,7 @@ class MainActivity : Activity() {
             webView.loadUrl(url)
         }
         addressBar.setText(url)
+        updateLockIcon()
     }
 
     private fun openTab(url: String, incognito: Boolean = false) {
@@ -323,10 +402,13 @@ class MainActivity : Activity() {
             hideHome()
             val webView = tab.webView ?: createWebView(tab).also { tab.webView = it }
             attachWebView(webView)
+            suppressSuggestions = true
             addressBar.setText(webView.url ?: tab.url)
+            suppressSuggestions = false
             if (webView.url == null) loadUrlInActiveTab(tab.url)
         }
         updateFab()
+        updateLockIcon()
         saveSession()
     }
 
@@ -360,23 +442,113 @@ class MainActivity : Activity() {
         val titles = tabs.mapIndexed { i, tab ->
             val marker = if (i == activeTabIndex) "● " else ""
             val lock = if (tab.incognito) "🕶 " else ""
-            "$marker$lock${tab.title.ifBlank { tab.url }}"
+            val group = tab.group?.let { "[$it] " } ?: ""
+            "$marker$lock$group${tab.title.ifBlank { tab.url }}"
         }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("Tabs (${tabs.size})")
             .setItems(titles) { _, which -> switchToTab(which) }
             .setPositiveButton("New tab") { _, _ -> openTab(BrowserTab.HOME_URL) }
-            .setNeutralButton("🕶 Incognito") { _, _ -> openTab(BrowserTab.HOME_URL, incognito = true) }
-            .setNegativeButton("Close tab") { _, _ -> closeActiveTab() }
+            .setNeutralButton("More…") { _, _ -> showTabActions() }
+            .setNegativeButton("Close") { _, _ -> closeActiveTab() }
             .show()
+    }
+
+    private fun showTabActions() {
+        val items = arrayOf(
+            "🕶 New incognito tab",
+            "⧉ Duplicate tab",
+            "🏷 Tab group…",
+            "↩ Recently closed (${closedTabs.size})",
+            "✕ Close all tabs",
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Tab actions")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> openTab(BrowserTab.HOME_URL, incognito = true)
+                    1 -> openTab(
+                        activeTab.webView?.url ?: activeTab.url,
+                        incognito = activeTab.incognito,
+                    )
+                    2 -> promptTabGroup()
+                    3 -> showRecentlyClosed()
+                    4 -> closeAllTabs()
+                }
+            }
+            .show()
+    }
+
+    private fun promptTabGroup() {
+        val input = EditText(this).apply {
+            hint = "Group name (empty = no group)"
+            setText(activeTab.group.orEmpty())
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Tab group")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                activeTab.group = input.text.toString().trim().ifBlank { null }
+                Toast.makeText(
+                    this,
+                    activeTab.group?.let { "Tab in group \"$it\"" } ?: "Tab ungrouped",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showRecentlyClosed() {
+        if (closedTabs.isEmpty()) {
+            Toast.makeText(this, "No recently closed tabs", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = closedTabs.map { "${it.title}\n${it.url}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Recently closed")
+            .setItems(labels) { _, which ->
+                val tab = closedTabs[which]
+                closedTabs = closedTabs.filterNot { it.url == tab.url }
+                Stores.saveClosedTabs(this, closedTabs)
+                openTab(tab.url)
+            }
+            .show()
+    }
+
+    private fun closeAllTabs() {
+        tabs.filter { !it.incognito }.forEach { tab ->
+            closedTabs = ClosedTabRules.push(
+                closedTabs,
+                ClosedTab(tab.webView?.url ?: tab.url, tab.title, System.currentTimeMillis()),
+            )
+        }
+        Stores.saveClosedTabs(this, closedTabs)
+        val hadIncognito = tabs.any { it.incognito }
+        tabs.forEach { it.webView?.destroy() }
+        tabs.clear()
+        if (hadIncognito) {
+            CookieManager.getInstance().removeAllCookies(null)
+            WebStorage.getInstance().deleteAllData()
+        }
+        openTab(BrowserTab.HOME_URL)
     }
 
     private fun closeActiveTab() {
         val removed = tabs.removeAt(activeTabIndex)
+        if (!removed.incognito) {
+            closedTabs = ClosedTabRules.push(
+                closedTabs,
+                ClosedTab(
+                    removed.webView?.url ?: removed.url,
+                    removed.title,
+                    System.currentTimeMillis(),
+                ),
+            )
+            Stores.saveClosedTabs(this, closedTabs)
+        }
         removed.webView?.destroy()
         if (removed.incognito && tabs.none { it.incognito }) {
-            // WebView cookies are global; clearing on last incognito exit
-            // is the honest isolation we can offer.
             CookieManager.getInstance().removeAllCookies(null)
             WebStorage.getInstance().deleteAllData()
         }
@@ -561,7 +733,7 @@ class MainActivity : Activity() {
                     val conn = (URL(feed).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 8000
                         readTimeout = 8000
-                        setRequestProperty("User-Agent", "ForgeBrowser/0.2 (Android)")
+                        setRequestProperty("User-Agent", "ForgeBrowser/0.3 (Android)")
                     }
                     if (conn.responseCode in 200..299) {
                         val xml = conn.inputStream.bufferedReader().use { it.readText() }
@@ -599,7 +771,7 @@ class MainActivity : Activity() {
             .show()
     }
 
-    // ---------- Menu (Titanium-style controls) ----------
+    // ---------- Menu (Chrome + Phoenix + Titanium controls) ----------
 
     private fun showMenu() {
         val tab = activeTab
@@ -609,21 +781,34 @@ class MainActivity : Activity() {
         val allowlisted = AdBlock.isAllowlisted(host, settings.adBlockAllowlist)
         val items = arrayOf(
             if (bookmarked) "🔖 Remove bookmark" else "🔖 Bookmark this page",
+            "📑 Save for later",
+            "📚 Reading list",
+            "💾 Save page offline",
+            "🗂 Saved pages (offline)",
             "🕘 History & bookmarks",
+            "↩ Recently closed tabs",
             "💬 WhatsApp Status Saver",
             "📁 File manager",
             "⬇ Downloads",
             "🕶 New incognito tab",
+            "⧉ Duplicate tab",
             "🔍 Find in page",
             "📖 Reader mode",
             "🌐 Translate page",
             "↗ Share page",
+            "🔳 Share via QR code",
+            "📸 Screenshot page",
+            "🎤 Voice search",
+            "🖨 Print / Save as PDF",
+            "📺 Picture-in-picture video",
             "📋 Copy link",
             "📌 Add shortcut to home screen",
+            "🔒 Site info & settings",
             if (settings.desktopMode) "📱 Mobile site" else "🖥 Desktop site",
             if (settings.dataSaver) "⚡ Data saver: ON" else "⚡ Data saver: OFF",
             "🛡 Ad-block: ${if (settings.adBlockEnabled) "ON" else "OFF"} · ${tab.blockedOnPage} blocked here · ${settings.blockedCount} total",
             if (allowlisted) "✅ Ads allowed on $host (tap to block)" else "🚫 Block ads on $host (tap to allow)",
+            "🏠 Set as default browser",
             "🧹 Clear browsing data",
             "⭐ Forge Pro",
             "⚙ Settings",
@@ -631,32 +816,57 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Forge Browser")
             .setItems(items) { _, which ->
-                when (which) {
-                    0 -> toggleBookmark(url)
-                    1 -> startActivity(Intent(this, HistoryActivity::class.java)
-                        .putExtra(HistoryActivity.EXTRA_OPEN_URL, true))
-                    2 -> startActivity(Intent(this, StatusSaverActivity::class.java))
-                    3 -> startActivity(Intent(this, FilesActivity::class.java))
-                    4 -> startActivity(Intent(this, DownloadsActivity::class.java))
-                    5 -> openTab(BrowserTab.HOME_URL, incognito = true)
-                    6 -> {
+                when (items[which]) {
+                    "🔖 Remove bookmark", "🔖 Bookmark this page" -> toggleBookmark(url)
+                    "📑 Save for later" -> saveForLater(url)
+                    "📚 Reading list" -> showReadingList()
+                    "💾 Save page offline" -> savePageOffline()
+                    "🗂 Saved pages (offline)" -> showSavedPages()
+                    "🕘 History & bookmarks" -> startActivity(
+                        Intent(this, HistoryActivity::class.java)
+                            .putExtra(HistoryActivity.EXTRA_OPEN_URL, true),
+                    )
+                    "↩ Recently closed tabs" -> showRecentlyClosed()
+                    "💬 WhatsApp Status Saver" ->
+                        startActivity(Intent(this, StatusSaverActivity::class.java))
+                    "📁 File manager" -> startActivity(Intent(this, FilesActivity::class.java))
+                    "⬇ Downloads" -> startActivity(Intent(this, DownloadsActivity::class.java))
+                    "🕶 New incognito tab" -> openTab(BrowserTab.HOME_URL, incognito = true)
+                    "⧉ Duplicate tab" -> openTab(url, incognito = tab.incognito)
+                    "🔍 Find in page" -> {
                         findBar.visibility = View.VISIBLE
                         findInput.requestFocus()
                     }
-                    7 -> openReader()
-                    8 -> translatePage(url)
-                    9 -> shareText(url)
-                    10 -> copyText(url)
-                    11 -> pinShortcut(url, tab.title)
-                    12 -> updateSettings(settings.copy(desktopMode = !settings.desktopMode), reload = true)
-                    13 -> updateSettings(settings.copy(dataSaver = !settings.dataSaver), reload = true)
-                    14 -> updateSettings(settings.copy(adBlockEnabled = !settings.adBlockEnabled), reload = true)
-                    15 -> {
-                        updateSettings(settings.withAllowlistToggled(host), reload = true)
+                    "📖 Reader mode" -> openReader()
+                    "🌐 Translate page" -> translatePage(url)
+                    "↗ Share page" -> shareText(url)
+                    "🔳 Share via QR code" -> shareViaQr(url)
+                    "📸 Screenshot page" -> screenshotPage()
+                    "🎤 Voice search" -> startVoiceSearch()
+                    "🖨 Print / Save as PDF" -> printPage()
+                    "📺 Picture-in-picture video" -> enterPip()
+                    "📋 Copy link" -> copyText(url)
+                    "📌 Add shortcut to home screen" -> pinShortcut(url, tab.title)
+                    "🔒 Site info & settings" -> showSiteInfo()
+                    "📱 Mobile site", "🖥 Desktop site" ->
+                        updateSettings(settings.copy(desktopMode = !settings.desktopMode), reload = true)
+                    "⚡ Data saver: ON", "⚡ Data saver: OFF" ->
+                        updateSettings(settings.copy(dataSaver = !settings.dataSaver), reload = true)
+                    "🏠 Set as default browser" -> requestDefaultBrowser()
+                    "🧹 Clear browsing data" -> showClearData()
+                    "⭐ Forge Pro" -> showProUpsell()
+                    "⚙ Settings" -> startActivity(Intent(this, SettingsActivity::class.java))
+                    else -> {
+                        // Dynamic-label rows (ad-block counters / allowlist).
+                        if (items[which].startsWith("🛡")) {
+                            updateSettings(
+                                settings.copy(adBlockEnabled = !settings.adBlockEnabled),
+                                reload = true,
+                            )
+                        } else {
+                            updateSettings(settings.withAllowlistToggled(host), reload = true)
+                        }
                     }
-                    16 -> showClearData()
-                    17 -> showProUpsell()
-                    18 -> startActivity(Intent(this, SettingsActivity::class.java))
                 }
             }
             .show()
@@ -757,34 +967,447 @@ class MainActivity : Activity() {
         }
         val info = ShortcutInfo.Builder(this, "forge-" + url.hashCode())
             .setShortLabel(title.ifBlank { AdBlock.hostOf(url) }.take(20))
-            .setIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
+            .setIcon(
+                activeTab.favicon?.let { Icon.createWithBitmap(it) }
+                    ?: Icon.createWithResource(this, R.mipmap.ic_launcher),
+            )
             .setIntent(intent)
             .build()
         sm.requestPinShortcut(info, null)
     }
 
     private fun showClearData() {
-        val items = arrayOf("History", "Cache", "Cookies & site data", "Everything")
+        val ranges = ClearRange.entries
         AlertDialog.Builder(this)
-            .setTitle("Clear browsing data")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> Stores.saveHistory(this, emptyList())
-                    1 -> tabs.forEach { it.webView?.clearCache(true) }
-                    2 -> {
-                        CookieManager.getInstance().removeAllCookies(null)
-                        WebStorage.getInstance().deleteAllData()
+            .setTitle("Clear browsing data — time range")
+            .setItems(ranges.map { it.label }.toTypedArray()) { _, which ->
+                val range = ranges[which]
+                val kept = ClearDataRules.historyAfterClear(
+                    Stores.history(this), range, System.currentTimeMillis(),
+                )
+                Stores.saveHistory(this, kept)
+                if (range == ClearRange.ALL_TIME) {
+                    tabs.forEach { it.webView?.clearCache(true) }
+                    CookieManager.getInstance().removeAllCookies(null)
+                    WebStorage.getInstance().deleteAllData()
+                    Toast.makeText(
+                        this,
+                        "Cleared history, cache, cookies & site data (all time)",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                } else {
+                    Toast.makeText(
+                        this,
+                        "Cleared history from ${range.label.lowercase()} " +
+                            "(cache/cookies clear on All time)",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // ---------- v0.3 Chrome-parity features ----------
+
+    private fun updateLockIcon() {
+        if (!::lockButton.isInitialized || tabs.isEmpty()) return
+        val url = activeTab.webView?.url ?: activeTab.url
+        lockButton.text = UrlSafety.lockIcon(url)
+    }
+
+    private fun hideSuggestions() {
+        if (::suggestionsList.isInitialized) suggestionsList.visibility = View.GONE
+    }
+
+    private fun updateSuggestions(query: String) {
+        if (!settings.omniboxSuggestions || query.isBlank()) {
+            hideSuggestions()
+            return
+        }
+        val local = Omnibox.suggestions(
+            query, Stores.history(this), Stores.bookmarks(this),
+            Stores.dials(this), settings,
+        )
+        currentSuggestions = local
+        renderSuggestions()
+        if (settings.searchSuggestions && !query.contains('.')) {
+            val suggestUrl = Omnibox.suggestUrl(settings.searchEngine, query) ?: return
+            Thread {
+                val remote = runCatching {
+                    val conn = (URL(suggestUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 4000; readTimeout = 4000
+                        setRequestProperty("User-Agent", "ForgeBrowser/0.3 (Android)")
                     }
-                    3 -> {
-                        Stores.saveHistory(this, emptyList())
-                        tabs.forEach { it.webView?.clearCache(true) }
-                        CookieManager.getInstance().removeAllCookies(null)
-                        WebStorage.getInstance().deleteAllData()
+                    if (conn.responseCode in 200..299) {
+                        Omnibox.parseRemoteSuggestions(
+                            conn.inputStream.bufferedReader().use { it.readText() },
+                        )
+                    } else emptyList()
+                }.getOrDefault(emptyList())
+                if (remote.isNotEmpty()) {
+                    runOnUiThread {
+                        if (addressBar.text.toString() == query && addressBar.hasFocus()) {
+                            val remoteSuggestions = remote.map {
+                                Suggestion(
+                                    "🔍 $it",
+                                    settings.searchUrlFor(it),
+                                    com.xanforge.forgebrowser.core.SuggestionKind.SEARCH,
+                                )
+                            }
+                            currentSuggestions =
+                                (local.dropLast(1) + remoteSuggestions).distinctBy { it.url }.take(9)
+                            renderSuggestions()
+                        }
                     }
                 }
-                Toast.makeText(this, "Cleared: ${items[which]}", Toast.LENGTH_SHORT).show()
+            }.start()
+        }
+    }
+
+    private fun renderSuggestions() {
+        suggestionsAdapter.clear()
+        suggestionsAdapter.addAll(currentSuggestions.map { s ->
+            val icon = when (s.kind) {
+                com.xanforge.forgebrowser.core.SuggestionKind.BOOKMARK -> "🔖"
+                com.xanforge.forgebrowser.core.SuggestionKind.DIAL -> "⭐"
+                com.xanforge.forgebrowser.core.SuggestionKind.HISTORY -> "🕘"
+                com.xanforge.forgebrowser.core.SuggestionKind.SEARCH -> "🔍"
+            }
+            "$icon ${s.text}\n${s.url}"
+        })
+        suggestionsAdapter.notifyDataSetChanged()
+        suggestionsList.visibility =
+            if (currentSuggestions.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun showSafetyWarning(url: String, reasons: List<String>) {
+        AlertDialog.Builder(this)
+            .setTitle("⛔ Deceptive site warning")
+            .setMessage(
+                "Forge's on-device checks flagged this address:\n\n" +
+                    reasons.joinToString("\n") { "• $it" } +
+                    "\n\n$url\n\nThis is a local heuristic check, not Google " +
+                    "Safe Browsing. Go back unless you are sure.",
+            )
+            .setPositiveButton("Go back") { _, _ -> }
+            .setNegativeButton("Visit anyway") { _, _ ->
+                activeTab.safetyApprovedHost = AdBlock.hostOf(url)
+                loadUrlInActiveTab(url, safetyChecked = true)
             }
             .show()
+    }
+
+    private fun showSiteInfo() {
+        val tab = activeTab
+        val url = tab.webView?.url ?: tab.url
+        if (url == BrowserTab.HOME_URL) {
+            Toast.makeText(this, "Forge home page — no site loaded", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val host = AdBlock.hostOf(url)
+        val verdict = UrlSafety.assess(url)
+        val connection = when {
+            verdict.risk == UrlRisk.DANGEROUS -> "⛔ Flagged deceptive"
+            url.startsWith("https://") -> "🔒 Connection is encrypted (HTTPS)"
+            url.startsWith("http://") -> "⚠ Not encrypted (HTTP)"
+            else -> "Local / internal page"
+        }
+        val reasons = if (verdict.reasons.isEmpty()) "" else
+            "\n\nChecks:\n" + verdict.reasons.joinToString("\n") { "• $it" }
+        AlertDialog.Builder(this)
+            .setTitle(host)
+            .setMessage("$connection\n\n$url$reasons")
+            .setPositiveButton("Site settings") { _, _ -> showSiteSettings(host) }
+            .setNeutralButton("Copy link") { _, _ -> copyText(url) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showSiteSettings(host: String) {
+        var site = SiteSettingsRules.forHost(Stores.siteSettings(this), host)
+        fun label(name: String, value: Boolean?, global: Boolean): String {
+            val state = when (value) {
+                true -> "Allow"
+                false -> "Block"
+                null -> "Default (${if (global) "allow" else "block"})"
+            }
+            return "$name: $state"
+        }
+        fun render() {
+            val items = arrayOf(
+                label("JavaScript", site.javaScript, settings.javaScriptEnabled),
+                label("Cookies", site.cookies, settings.cookiesEnabled),
+                label("Images", site.images, !settings.blockImages && !settings.dataSaver),
+                label("Pop-ups", site.popups, !settings.popupsBlocked),
+                label("Desktop site", site.desktop, settings.desktopMode),
+                "Reset site settings",
+            )
+            AlertDialog.Builder(this)
+                .setTitle("Site settings — $host")
+                .setItems(items) { _, which ->
+                    fun cycle(v: Boolean?): Boolean? = when (v) {
+                        null -> true; true -> false; false -> null
+                    }
+                    site = when (which) {
+                        0 -> site.copy(javaScript = cycle(site.javaScript))
+                        1 -> site.copy(cookies = cycle(site.cookies))
+                        2 -> site.copy(images = cycle(site.images))
+                        3 -> site.copy(popups = cycle(site.popups))
+                        4 -> site.copy(desktop = cycle(site.desktop))
+                        else -> SiteSettings(host)
+                    }
+                    Stores.saveSiteSettings(
+                        this,
+                        SiteSettingsRules.upsert(Stores.siteSettings(this), site),
+                    )
+                    activeTab.webView?.let { applyWebSettings(it) }
+                    if (which < 5) render() else activeTab.webView?.reload()
+                }
+                .setPositiveButton("Done") { _, _ -> activeTab.webView?.reload() }
+                .show()
+        }
+        render()
+    }
+
+    private fun saveForLater(url: String) {
+        if (url == BrowserTab.HOME_URL) return
+        val before = Stores.readingList(this)
+        val after = ReadingListRules.add(before, url, activeTab.title, System.currentTimeMillis())
+        Stores.saveReadingList(this, after)
+        Toast.makeText(
+            this,
+            if (after.size > before.size) "Saved to reading list" else "Already in reading list",
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    private fun showReadingList() {
+        val items = Stores.readingList(this)
+        if (items.isEmpty()) {
+            Toast.makeText(this, "Reading list is empty — use Save for later", Toast.LENGTH_LONG).show()
+            return
+        }
+        val labels = items.map {
+            "${if (it.read) "✓" else "📑"} ${it.title}\n${it.url}"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("📚 Reading list (${items.size})")
+            .setItems(labels) { _, which ->
+                val item = items[which]
+                AlertDialog.Builder(this)
+                    .setTitle(item.title)
+                    .setItems(arrayOf("Open", "Mark as read", "Remove")) { _, action ->
+                        when (action) {
+                            0 -> {
+                                Stores.saveReadingList(
+                                    this, ReadingListRules.markRead(items, item.url),
+                                )
+                                loadUrlInActiveTab(item.url)
+                            }
+                            1 -> Stores.saveReadingList(
+                                this, ReadingListRules.markRead(items, item.url),
+                            )
+                            2 -> Stores.saveReadingList(
+                                this, ReadingListRules.remove(items, item.url),
+                            )
+                        }
+                    }
+                    .show()
+            }
+            .show()
+    }
+
+    private fun offlineDir(): File =
+        File(DownloadEngine.downloadDirFor(this), "offline").apply { mkdirs() }
+
+    private fun savePageOffline() {
+        val webView = activeTab.webView
+        if (webView == null || activeTab.isHome) {
+            Toast.makeText(this, "Open a page first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val name = FileNames.sanitize(
+            activeTab.title.ifBlank { AdBlock.hostOf(webView.url ?: "page") },
+        ).take(60) + ".mht"
+        val file = File(offlineDir(), name)
+        webView.saveWebArchive(file.absolutePath, false) { saved ->
+            Toast.makeText(
+                this,
+                if (saved != null) "Saved offline: $name" else "Offline save failed",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
+    private fun showSavedPages() {
+        val files = offlineDir().listFiles { f -> f.extension == "mht" }
+            ?.sortedByDescending { it.lastModified() }.orEmpty()
+        if (files.isEmpty()) {
+            Toast.makeText(this, "No saved pages yet — use Save page offline", Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("🗂 Saved pages")
+            .setItems(files.map { it.name }.toTypedArray()) { _, which ->
+                val file = files[which]
+                AlertDialog.Builder(this)
+                    .setTitle(file.name)
+                    .setItems(arrayOf("Open offline", "Delete")) { _, action ->
+                        if (action == 0) {
+                            loadUrlInActiveTab(Uri.fromFile(file).toString(), safetyChecked = true)
+                        } else {
+                            file.delete()
+                        }
+                    }
+                    .show()
+            }
+            .show()
+    }
+
+    private fun printPage() {
+        val webView = activeTab.webView
+        if (webView == null || activeTab.isHome) {
+            Toast.makeText(this, "Open a page first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val pm = getSystemService(Context.PRINT_SERVICE) as PrintManager
+        val jobName = activeTab.title.ifBlank { "Forge Browser page" }
+        pm.print(jobName, webView.createPrintDocumentAdapter(jobName), null)
+    }
+
+    private fun shareViaQr(url: String) {
+        if (url == BrowserTab.HOME_URL) return
+        val matrix = QrCode.encode(url)
+        if (matrix == null) {
+            Toast.makeText(this, "Link too long for a QR code — use Share instead", Toast.LENGTH_LONG).show()
+            return
+        }
+        val scale = 12
+        val quiet = 4
+        val px = (matrix.size + quiet * 2) * scale
+        val bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.WHITE)
+        val paint = android.graphics.Paint().apply { color = Color.BLACK }
+        for (y in matrix.indices) for (x in matrix.indices) {
+            if (matrix[y][x]) {
+                canvas.drawRect(
+                    ((x + quiet) * scale).toFloat(), ((y + quiet) * scale).toFloat(),
+                    ((x + quiet + 1) * scale).toFloat(), ((y + quiet + 1) * scale).toFloat(),
+                    paint,
+                )
+            }
+        }
+        val image = ImageView(this).apply {
+            setImageBitmap(bitmap)
+            adjustViewBounds = true
+            setPadding(24, 24, 24, 24)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("🔳 Scan to open")
+            .setMessage(url)
+            .setView(image)
+            .setPositiveButton("Share QR image") { _, _ ->
+                val file = File(DownloadEngine.downloadDirFor(this), "forge-qr.png")
+                FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                startActivity(
+                    Intent.createChooser(FileShareProvider.shareIntent(file.name), "Share QR"),
+                )
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun screenshotPage() {
+        val webView = activeTab.webView
+        if (webView == null || activeTab.isHome || webView.width == 0) {
+            Toast.makeText(this, "Open a page first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val bitmap = Bitmap.createBitmap(webView.width, webView.height, Bitmap.Config.ARGB_8888)
+        webView.draw(Canvas(bitmap))
+        val name = "forge-screenshot-${System.currentTimeMillis()}.png"
+        val file = File(DownloadEngine.downloadDirFor(this), name)
+        FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        AlertDialog.Builder(this)
+            .setTitle("📸 Screenshot saved")
+            .setMessage(name)
+            .setPositiveButton("Share") { _, _ ->
+                startActivity(
+                    Intent.createChooser(FileShareProvider.shareIntent(name), "Share screenshot"),
+                )
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun startVoiceSearch() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search")
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_VOICE)
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, "No voice recognition app on this phone", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_VOICE && resultCode == RESULT_OK) {
+            val spoken = data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+            if (!spoken.isNullOrBlank()) loadAddress(spoken)
+        }
+    }
+
+    private fun enterPip() {
+        if (Build.VERSION.SDK_INT < 26) {
+            Toast.makeText(this, "Picture-in-picture needs Android 8+", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (activeTab.isHome) {
+            Toast.makeText(this, "Play a video on a page first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        // WebView HTML5 video keeps playing in the PiP window; fullscreen
+        // video elements are handled by the site player itself.
+        val params = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+            .build()
+        runCatching { enterPictureInPictureMode(params) }
+            .onFailure {
+                Toast.makeText(this, "PiP not available on this device", Toast.LENGTH_LONG).show()
+            }
+    }
+
+    private fun requestDefaultBrowser() {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val rm = getSystemService(RoleManager::class.java)
+            if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_BROWSER)) {
+                if (rm.isRoleHeld(RoleManager.ROLE_BROWSER)) {
+                    Toast.makeText(this, "Forge is already your default browser 🎉", Toast.LENGTH_LONG).show()
+                } else {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(
+                        rm.createRequestRoleIntent(RoleManager.ROLE_BROWSER),
+                        REQUEST_DEFAULT_BROWSER,
+                    )
+                }
+                return
+            }
+        }
+        // Older Android: open default-apps settings.
+        runCatching {
+            startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+        }.onFailure {
+            Toast.makeText(this, "Open Settings → Apps → Default apps → Browser", Toast.LENGTH_LONG).show()
+        }
     }
 
     // ---------- Media detection (kept from v0.2 held build) ----------
@@ -827,7 +1450,12 @@ class MainActivity : Activity() {
     }
 
     /** Enqueue internally, or hand off to an external download manager. */
-    private fun startDownload(url: String, suggestedName: String?, tab: BrowserTab) {
+    private fun startDownload(
+        url: String,
+        suggestedName: String?,
+        tab: BrowserTab,
+        when_: DownloadWhen = DownloadWhen.NOW,
+    ) {
         if (settings.externalDownloadManager) {
             try {
                 startActivity(
@@ -841,36 +1469,74 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "No external download manager found — using Forge", Toast.LENGTH_LONG).show()
             }
         }
+        if (when_ == DownloadWhen.WIFI_ONLY) {
+            DownloadEngine.queue.wifiOnly = true
+        }
         val task = DownloadEngine.enqueue(url, suggestedName, headersFor(tab, url))
-        Toast.makeText(this, "Downloading ${task.fileName}", Toast.LENGTH_SHORT).show()
+        val network = DownloadEngine.currentNetwork()
+        val message = when {
+            when_ == DownloadWhen.WIFI_ONLY &&
+                !downloadMayStart(when_, network, settings.wifiOnlyDownloads) ->
+                "Scheduled: ${task.fileName} will download on Wi-Fi"
+            settings.wifiOnlyDownloads && network ==
+                com.xanforge.forgebrowser.core.NetworkType.MOBILE ->
+                "Queued (Wi-Fi only): ${task.fileName}"
+            else -> "Downloading ${task.fileName}"
+        }
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
     // ---------- WebView ----------
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun applyWebSettings(webView: WebView) {
+        val host = AdBlock.hostOf(webView.url ?: "")
+        val site = if (host.isBlank()) SiteSettings("") else
+            SiteSettingsRules.forHost(Stores.siteSettings(this), host)
+        val js = site.javaScript ?: settings.javaScriptEnabled
+        val images = site.images ?: !(settings.blockImages || settings.dataSaver)
+        val desktop = site.desktop ?: settings.desktopMode
+        val cookies = site.cookies ?: settings.cookiesEnabled
         webView.settings.apply {
-            javaScriptEnabled = settings.javaScriptEnabled
+            javaScriptEnabled = js
             domStorageEnabled = true
             loadWithOverviewMode = true
             useWideViewPort = true
             builtInZoomControls = true
-            displayZoomControls = false
+            displayZoomControls = settings.zoomControls
             mediaPlaybackRequiresUserGesture = true
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            loadsImagesAutomatically = !(settings.blockImages || settings.dataSaver)
-            blockNetworkImage = settings.blockImages || settings.dataSaver
+            loadsImagesAutomatically = images
+            blockNetworkImage = !images
             textZoom = settings.textZoomPercent
-            userAgentString = if (settings.desktopMode) {
+            allowFileAccess = true // saved offline pages (.mht)
+            allowContentAccess = true
+            userAgentString = if (desktop) {
                 AppSettingsModel.DESKTOP_UA
             } else {
                 WebSettings.getDefaultUserAgent(this@MainActivity)
             }
             setSupportMultipleWindows(true)
-            javaScriptCanOpenWindowsAutomatically = !settings.popupsBlocked
+            javaScriptCanOpenWindowsAutomatically =
+                !(site.popups?.not() ?: settings.popupsBlocked)
+            if (Build.VERSION.SDK_INT >= 29) {
+                @Suppress("DEPRECATION")
+                setForceDark(
+                    if (settings.forceDarkWeb) WebSettings.FORCE_DARK_ON
+                    else WebSettings.FORCE_DARK_OFF,
+                )
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                setAlgorithmicDarkeningAllowed(settings.forceDarkWeb)
+            }
         }
-        CookieManager.getInstance().setAcceptCookie(settings.cookiesEnabled)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, settings.cookiesEnabled)
+        // Android Autofill framework (password managers fill via the
+        // system; Forge itself stores no credentials — see PRIVACY.md).
+        if (Build.VERSION.SDK_INT >= 26) {
+            webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+        }
+        CookieManager.getInstance().setAcceptCookie(cookies)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, cookies)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -893,6 +1559,10 @@ class MainActivity : Activity() {
 
             override fun onReceivedTitle(view: WebView, title: String?) {
                 if (!title.isNullOrBlank()) tab.title = title
+            }
+
+            override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
+                if (icon != null) tab.favicon = icon
             }
 
             override fun onCreateWindow(
@@ -923,7 +1593,18 @@ class MainActivity : Activity() {
             ): Boolean {
                 val uri = request.url
                 val scheme = uri.scheme?.lowercase()
-                if (scheme == "http" || scheme == "https") return false
+                if (scheme == "http" || scheme == "https") {
+                    if (request.isForMainFrame && settings.safeBrowsing) {
+                        val verdict = UrlSafety.assess(uri.toString())
+                        if (verdict.risk == UrlRisk.DANGEROUS &&
+                            tab.safetyApprovedHost != AdBlock.hostOf(uri.toString())
+                        ) {
+                            showSafetyWarning(uri.toString(), verdict.reasons)
+                            return true
+                        }
+                    }
+                    return false
+                }
                 if (scheme == "forge-retry") {
                     view.loadUrl(tab.url)
                     return true
@@ -975,14 +1656,23 @@ class MainActivity : Activity() {
                 tab.detectedMedia = emptyList()
                 tab.blockedOnPage = 0
                 if (tab.id == activeTab.id) runOnUiThread {
+                    suppressSuggestions = true
                     addressBar.setText(url)
+                    suppressSuggestions = false
                     updateFab()
+                    updateLockIcon()
                 }
             }
 
             override fun onPageFinished(view: WebView, url: String) {
                 tab.url = url
-                if (tab.id == activeTab.id) addressBar.setText(url)
+                applyWebSettings(view) // per-site overrides for this host
+                if (tab.id == activeTab.id) {
+                    suppressSuggestions = true
+                    addressBar.setText(url)
+                    suppressSuggestions = false
+                    updateLockIcon()
+                }
                 if (!tab.incognito && url.startsWith("http")) {
                     val entries = HistoryRules.add(
                         Stores.history(this@MainActivity),
@@ -1167,7 +1857,20 @@ class MainActivity : Activity() {
                 val suggested = if (candidate.type == MediaType.STREAM_HLS) {
                     FileNames.fromUrl(candidate.url).substringBeforeLast('.') + ".ts"
                 } else null
-                startDownload(candidate.url, suggested, activeTab)
+                AlertDialog.Builder(this)
+                    .setTitle("Download when?")
+                    .setItems(
+                        arrayOf(
+                            "⬇ Download now",
+                            "📶 Later, on Wi-Fi (save mobile data)",
+                        ),
+                    ) { _, choice ->
+                        startDownload(
+                            candidate.url, suggested, activeTab,
+                            if (choice == 0) DownloadWhen.NOW else DownloadWhen.WIFI_ONLY,
+                        )
+                    }
+                    .show()
             }
             .setNegativeButton("Close", null)
             .show()
@@ -1198,8 +1901,41 @@ class MainActivity : Activity() {
             .show()
     }
 
+    override fun onActionModeStarted(mode: ActionMode?) {
+        super.onActionModeStarted(mode)
+        val menu = mode?.menu ?: return
+        fun addItem(title: String, action: (String) -> Unit) {
+            val item = menu.add(Menu.NONE, Menu.NONE, Menu.NONE, title)
+            item.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+            item.setOnMenuItemClickListener {
+                activeTab.webView?.evaluateJavascript(
+                    "(function(){return window.getSelection().toString();})()",
+                ) { result ->
+                    val selected = runCatching {
+                        JSONTokener(result).nextValue() as? String
+                    }.getOrNull().orEmpty().trim()
+                    if (selected.isNotEmpty()) action(selected)
+                }
+                mode.finish()
+                true
+            }
+        }
+        addItem("🔍 Search") { loadAddress(it) }
+        addItem("🌐 Translate") {
+            val q = URLEncoder.encode(it, "UTF-8")
+            loadUrlInActiveTab("https://translate.google.com/?sl=auto&tl=en&text=$q&op=translate")
+        }
+        addItem("↗ Share") { shareText(it) }
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (::suggestionsList.isInitialized &&
+            suggestionsList.visibility == View.VISIBLE
+        ) {
+            hideSuggestions()
+            return
+        }
         if (findBar.visibility == View.VISIBLE) {
             findBar.visibility = View.GONE
             activeTab.webView?.clearMatches()

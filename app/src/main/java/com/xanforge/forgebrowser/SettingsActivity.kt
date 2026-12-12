@@ -110,6 +110,15 @@ class SettingsActivity : Activity() {
             settings.desktopMode) { settings = settings.copy(desktopMode = it) }
         toggle("Restore tabs on launch", "Reopen last session's tabs (never incognito)",
             settings.restoreSession) { settings = settings.copy(restoreSession = it) }
+        toggle("Force dark web pages", "Darken websites that have no dark mode",
+            settings.forceDarkWeb) { settings = settings.copy(forceDarkWeb = it) }
+        toggle("Zoom controls", "Show +/- zoom buttons on pages",
+            settings.zoomControls) { settings = settings.copy(zoomControls = it) }
+        toggle("Omnibox suggestions", "Suggest history, bookmarks and shortcuts as you type",
+            settings.omniboxSuggestions) { settings = settings.copy(omniboxSuggestions = it) }
+        toggle("Search suggestions", "Fetch live suggestions from your search engine " +
+            "(typed text is sent to that engine)",
+            settings.searchSuggestions) { settings = settings.copy(searchSuggestions = it) }
 
         section("Downloads")
         toggle("External download manager",
@@ -158,6 +167,18 @@ class SettingsActivity : Activity() {
         }
         toggle("Do Not Track", "Send DNT: 1 header + navigator signal where possible",
             settings.doNotTrack) { settings = settings.copy(doNotTrack = it) }
+        toggle("Deceptive-site warnings",
+            "On-device checks for phishing tricks (@ URLs, fake brand domains). " +
+                "Not Google Safe Browsing.",
+            settings.safeBrowsing) { settings = settings.copy(safeBrowsing = it) }
+        column.addView(Ui.smallLabel(
+            this,
+            "🔑 Passwords: Forge stores no passwords. Android Autofill is " +
+                "enabled, so your password manager (Google, Bitwarden…) can " +
+                "fill logins. A built-in vault needs a proper crypto design " +
+                "and is on the roadmap, not faked.",
+            theme,
+        ))
 
         section("Data")
         column.addView(Ui.button(this, "🧹 Clear history") {
@@ -173,7 +194,7 @@ class SettingsActivity : Activity() {
         section("About")
         column.addView(Ui.smallLabel(
             this,
-            "Forge Browser 0.2.0 by XanForge. Phoenix-style downloader + " +
+            "Forge Browser 0.3.0 by XanForge. Chrome-parity pack + Phoenix-style downloader + " +
                 "status saver, Titanium-style privacy/reader controls. " +
                 "Chrome extensions need a Chromium fork and are on the roadmap, " +
                 "not faked here. YouTube/DRM downloads are not offered " +

@@ -4,11 +4,11 @@ An Android-first browser with a **built-in file/media downloader**, built by
 [XanForge](https://github.com/xanforge) for phone users who pay for every
 megabyte.
 
-> **Status: v0.2.0, debug APK built (~898 KB).** Phoenix + Titanium
-> feature merge: floating video download button, WhatsApp Status
-> Saver, file manager, ad-block, data saver, incognito, reader mode,
-> home speed-dial + headlines, foreground downloads. The core is
-> unit-tested (54 tests, passing); the signed
+> **Status: v0.3.0, debug APK built (~918 KB).** Chrome-parity pack
+> on top of the Phoenix + Titanium merge: omnibox suggestions, site
+> info/settings, reading list + offline pages, QR share, screenshot,
+> voice search, print/PDF, PiP, default-browser role, deceptive-site
+> warnings. The core is unit-tested (70 tests, passing); the signed
 > debug APK (minSdk 26, targetSdk 34) is verified with
 > `apksigner`/`aapt2`. Play Store submission still requires target
 > SDK 36 and a signed .aab (see [MONETIZATION.md](MONETIZATION.md)).
@@ -72,6 +72,23 @@ share/copy/shortcut/translate, consolidated Settings. **Chrome
 extension support is not possible in a WebView app** — it needs a
 Chromium fork (Titanium is ~80–300 MB; Forge is under 1 MB) — so it is
 roadmap, not faked.
+
+**Chrome-parity (v0.3):** omnibox with local (history/bookmarks/
+speed-dial) + search-engine suggestions, lock icon + site-info dialog,
+per-site settings (JavaScript/cookies/images/pop-ups/desktop, persisted
+per host), tab groups/duplicate/close-all/recently-closed, reading
+list, save page offline (.mht) + reopen offline, print / save as PDF,
+share via locally-generated QR code, page screenshot, voice search,
+picture-in-picture, default-browser role request + share-target intent,
+text-selection Search/Translate/Share, force-dark web pages, zoom
+controls, clear-data time ranges, download-now vs later-on-Wi-Fi
+scheduling, favicon home-screen shortcuts, and on-device deceptive-URL
+warnings (heuristic — honestly not Google Safe Browsing). Android
+Autofill is enabled so password managers can fill logins; **Forge
+stores no passwords** (a built-in vault needs a proper crypto design —
+roadmap). Excluded honestly: Chrome extensions, Google account sync,
+Chrome Web Store, Lens, built-in translate engine (routes to Google
+Translate), WebAPK install (needs a Chromium shell).
 
 **Core:** persistent history/bookmarks, tab switcher + session restore,
 downloads with live speed/ETA under a foreground service (progress

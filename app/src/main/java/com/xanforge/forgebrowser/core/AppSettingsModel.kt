@@ -33,6 +33,12 @@ data class AppSettingsModel(
     val externalDownloadManager: Boolean = false,
     val restoreSession: Boolean = true,
     val wifiOnlyDownloads: Boolean = false,
+    // v0.3 Chrome-parity additions
+    val forceDarkWeb: Boolean = false,
+    val zoomControls: Boolean = false,
+    val safeBrowsing: Boolean = true,
+    val omniboxSuggestions: Boolean = true,
+    val searchSuggestions: Boolean = true,
 ) {
     fun searchUrlFor(query: String): String =
         searchEngine.searchUrl + URLEncoder.encode(query, "UTF-8")
@@ -43,8 +49,13 @@ data class AppSettingsModel(
         if (text.isEmpty()) return HOME_URL
         if (text == HOME_URL || text.startsWith("forge://")) return HOME_URL
         if (text.startsWith("http://") || text.startsWith("https://")) return text
-        val looksLikeDomain = !text.contains(' ') && text.contains('.') &&
-            text.substringAfterLast('.').substringBefore('/').length in 2..24
+        val hostPart = text.substringBefore('/').substringBefore('?')
+        val looksLikeDomain = !text.contains(' ') && (
+            (text.contains('.') &&
+                text.substringAfterLast('.').substringBefore('/').substringBefore(':').length in 2..24) ||
+                hostPart == "localhost" || hostPart.startsWith("localhost:") ||
+                Regex("^\\d{1,3}(\\.\\d{1,3}){3}(:\\d+)?$").matches(hostPart)
+            )
         return if (looksLikeDomain) "https://$text" else searchUrlFor(text)
     }
 
