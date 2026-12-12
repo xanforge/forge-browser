@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.1 — 2026-12-12
+AdMob integration (account approved + identity verified).
+
+- **Google Mobile Ads SDK 23.6.0 + UMP consent 3.1.0**: consent info
+  requested on launch, form shown if required, ads initialise/load
+  only when `canRequestAds()`. Privacy-options entry in Settings when
+  required. `AD_ID` permission declared.
+- **Rewarded download gate (user-directed model)**: free users watch
+  **3 rewarded ads** to unlock the download button for **24 hours**
+  (progress 0/3 → 3/3 in the unlock sheet, pass expiry shown on home
+  + Settings, counter/pass persisted). Only completed ads count —
+  closing early earns no credit; no-fill/offline shows an honest
+  retry and never permanently bricks downloads. Pro bypasses entirely.
+- **Banner**: adaptive, home + downloads screens only — never over
+  browsing content or the download FAB. Free tier + consent only.
+- **Interstitial**: after a download completes, frequency-capped
+  (max 4/day, 30 min apart, 2-min quiet period after a rewarded
+  unlock, never on app open, never for Pro).
+- **Test vs real ads**: debug builds use Google TEST app ID + test
+  units; release uses the real AdMob app/units. Never test with real
+  units (invalid-traffic risk).
+- `docs/app-ads.txt` prepared (hosting instructions in
+  MONETIZATION.md). PRIVACY.md updated for ads/AD_ID/consent.
+- 78 unit tests passing (8 new: counter/pass expiry/Pro bypass/
+  early-close-no-credit/caps/test-vs-real IDs). APK 5.5 MB (was 918 KB) with the
+
 ## 0.3.0 — 2026-12-12
 "Chrome features" pack (final touch before AdMob integration).
 

@@ -4,14 +4,18 @@ An Android-first browser with a **built-in file/media downloader**, built by
 [XanForge](https://github.com/xanforge) for phone users who pay for every
 megabyte.
 
-> **Status: v0.3.0, debug APK built (~918 KB).** Chrome-parity pack
-> on top of the Phoenix + Titanium merge: omnibox suggestions, site
-> info/settings, reading list + offline pages, QR share, screenshot,
-> voice search, print/PDF, PiP, default-browser role, deceptive-site
-> warnings. The core is unit-tested (70 tests, passing); the signed
-> debug APK (minSdk 26, targetSdk 34) is verified with
-> `apksigner`/`aapt2`. Play Store submission still requires target
-> SDK 36 and a signed .aab (see [MONETIZATION.md](MONETIZATION.md)).
+> **Status: v0.3.1, debug APK built with AdMob integrated.**
+> Chrome-parity pack on top of the Phoenix + Titanium merge, plus
+> Google Mobile Ads: UMP consent, adaptive banner (home/downloads),
+> frequency-capped interstitial after downloads, and rewarded ads —
+> free users watch 3 rewarded ads to unlock the download button for
+> 24 hours; Pro bypasses the gate and all ads. **Debug builds use
+> Google TEST ad units/app ID; release uses the real units.**
+> The core is unit-tested (78 tests, passing); the signed debug APK
+> (minSdk 26, targetSdk 34) is verified with `apksigner`/`aapt2`.
+> Real ads won't serve until the app is reviewed/listed (Play) and
+> `app-ads.txt` is hosted (see [MONETIZATION.md](MONETIZATION.md)).
+> Play Store submission still requires target SDK 36 and a signed .aab.
 
 ## Why
 

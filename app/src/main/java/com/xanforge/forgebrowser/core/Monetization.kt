@@ -1,12 +1,14 @@
 package com.xanforge.forgebrowser.core
 
 /**
- * Monetization-ready feature flags: Free vs Pro tiers and ad-slot config.
+ * Monetization feature flags: Free vs Pro tiers and ad-slot config.
  *
- * This is architecture only — there is no payment flow, no ad SDK, and no
- * ad unit IDs in the app yet. The default build is the free tier with a
- * Pro upsell surface. See MONETIZATION.md for what accounts/fees are
- * needed before any of this can earn.
+ * v0.3.1: Google Mobile Ads SDK integrated (AdMob app + banner /
+ * interstitial / rewarded units; see core/AdPolicy.kt for IDs, the
+ * 3-rewarded-ads download pass, and frequency caps). Debug builds use
+ * Google TEST ad units; release uses the real units. No payment flow
+ * yet — Pro is an entitlement flag (future Play Billing / license).
+ * See MONETIZATION.md.
  */
 enum class Tier { FREE, PRO }
 
@@ -27,13 +29,13 @@ enum class ProFeature {
     AD_FREE,
 }
 
-/** Where an ad could one day appear. Placeholder architecture only. */
-enum class AdPlacement { DOWNLOADS_SCREEN, NEW_TAB_PAGE }
+/** Where ads appear. Banner: home + downloads (never over browsing/FAB). */
+enum class AdPlacement { HOME_BANNER, DOWNLOADS_BANNER, INTERSTITIAL, REWARDED }
 
 /**
- * Ad-slot placeholder. [enabled] stays false until an AdMob (or similar)
- * account exists and a real SDK is integrated; [unitId] is deliberately
- * null — never ship placeholder/fake ad unit IDs.
+ * One ad slot. [unitId] is the REAL release unit; debug builds override
+ * with Google test units in AdsManager (never test with real units —
+ * invalid-traffic risk).
  */
 data class AdSlotConfig(
     val placement: AdPlacement,
@@ -49,7 +51,12 @@ data class AdSlotConfig(
 
 data class MonetizationConfig(
     val tier: Tier = Tier.FREE,
-    val adSlots: List<AdSlotConfig> = AdPlacement.entries.map { AdSlotConfig(it) },
+    val adSlots: List<AdSlotConfig> = listOf(
+        AdSlotConfig(AdPlacement.HOME_BANNER, enabled = true, unitId = AdIds.BANNER_REAL),
+        AdSlotConfig(AdPlacement.DOWNLOADS_BANNER, enabled = true, unitId = AdIds.BANNER_REAL),
+        AdSlotConfig(AdPlacement.INTERSTITIAL, enabled = true, unitId = AdIds.INTERSTITIAL_REAL),
+        AdSlotConfig(AdPlacement.REWARDED, enabled = true, unitId = AdIds.REWARDED_REAL),
+    ),
 ) {
     val isPro: Boolean get() = tier == Tier.PRO
 

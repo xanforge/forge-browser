@@ -16,6 +16,7 @@ import com.xanforge.forgebrowser.core.FileKind
 import com.xanforge.forgebrowser.core.FileKinds
 import com.xanforge.forgebrowser.core.formatBytes
 import com.xanforge.forgebrowser.core.formatEta
+import com.xanforge.forgebrowser.core.bannerVisible
 import java.io.File
 
 /**
@@ -35,6 +36,7 @@ class DownloadsActivity : Activity() {
         }
     }
     private val engineListener: () -> Unit = { runOnUiThread { render() } }
+    private var banner: com.google.android.gms.ads.AdView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,19 +63,31 @@ class DownloadsActivity : Activity() {
             showTaskActions(task.id)
         }
         root.addView(listView)
+        // Adaptive banner pinned below the list (free tier, after consent).
+        if (bannerVisible(Prefs.isPro(this), AdsManager.canRequestAds)) {
+            banner = AdsManager.bannerView(this)
+            root.addView(banner)
+        }
         setContentView(root)
     }
 
     override fun onResume() {
         super.onResume()
         DownloadEngine.addListener(engineListener)
+        banner?.resume()
         handler.post(refresh)
     }
 
     override fun onPause() {
         handler.removeCallbacks(refresh)
         DownloadEngine.removeListener(engineListener)
+        banner?.pause()
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        banner?.destroy()
+        super.onDestroy()
     }
 
     private fun render() {

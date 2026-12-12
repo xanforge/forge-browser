@@ -82,6 +82,9 @@ import com.xanforge.forgebrowser.core.UrlRisk
 import com.xanforge.forgebrowser.core.UrlSafety
 import com.xanforge.forgebrowser.core.downloadMayStart
 import com.xanforge.forgebrowser.core.MonetizationConfig
+import com.xanforge.forgebrowser.core.REWARDS_REQUIRED
+import com.xanforge.forgebrowser.core.bannerVisible
+import com.xanforge.forgebrowser.core.formatPassRemaining
 import com.xanforge.forgebrowser.core.ReaderText
 import com.xanforge.forgebrowser.core.RssParser
 import org.json.JSONTokener
@@ -132,6 +135,13 @@ class MainActivity : Activity() {
         const val REQUEST_DEFAULT_BROWSER = 42
     }
     private var homeView: ScrollView? = null
+    private var homeBanner: com.google.android.gms.ads.AdView? = null
+    private var adsReadyHandled = false
+    private var pendingDownload: (() -> Unit)? = null
+    private val seenCompletedIds = mutableSetOf<String>()
+    private val downloadListener: () -> Unit = {
+        runOnUiThread { onDownloadsChanged() }
+    }
 
     private val activeTab: BrowserTab get() = tabs[activeTabIndex]
     private val theme get() = settings.theme
@@ -146,6 +156,19 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 7)
         }
         buildUi()
+        // UMP consent first; ads only initialise/load if canRequestAds.
+        AdsManager.initWithConsent(this) {
+            if (!adsReadyHandled) {
+                adsReadyHandled = true
+                if (::settings.isInitialized && tabs.isNotEmpty() && activeTab.isHome) {
+                    showHome() // now with banner slot filled
+                }
+            }
+        }
+        seenCompletedIds += DownloadEngine.queue.all()
+            .filter { it.state == com.xanforge.forgebrowser.core.DownloadState.COMPLETED }
+            .map { it.id }
+        DownloadEngine.addListener(downloadListener)
         val startUrl = intent?.dataString
             ?: intent?.getStringExtra(Intent.EXTRA_TEXT)
                 ?.let { Regex("https?://\\S+").find(it)?.value }
@@ -303,7 +326,7 @@ class MainActivity : Activity() {
                 setStroke(4, Color.rgb(22, 22, 26))
             }
             visibility = View.GONE
-            setOnClickListener { showMediaPicker(activeTab.detectedMedia) }
+            setOnClickListener { onDownloadButtonTapped() }
         }
 
         suggestionsAdapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf())
@@ -562,6 +585,8 @@ class MainActivity : Activity() {
     // ---------- Home page (Phoenix-style speed dial + headlines) ----------
 
     private fun hideHome() {
+        homeBanner?.destroy()
+        homeBanner = null
         homeView?.let { (it.parent as? ViewGroup)?.removeView(it) }
         homeView = null
     }
@@ -686,6 +711,27 @@ class MainActivity : Activity() {
         column.addView(headlinesBox)
         renderHeadlines(headlinesBox, Prefs.cachedHeadlines(this))
         fetchHeadlines(headlinesBox)
+
+        // Adaptive banner on home only (free tier, after consent).
+        // Never over browsing content or the download FAB.
+        if (bannerVisible(Prefs.isPro(this), AdsManager.canRequestAds)) {
+            column.addView(Ui.smallLabel(this, "Ad", theme))
+            val banner = AdsManager.bannerView(this)
+            homeBanner = banner
+            column.addView(banner)
+        } else if (!Prefs.isPro(this)) {
+            val pass = Prefs.downloadPass(this)
+            val now = System.currentTimeMillis()
+            column.addView(Ui.smallLabel(
+                this,
+                if (pass.passActive(now)) {
+                    "⬇ Download pass active — ${formatPassRemaining(pass.passRemainingMs(now))}"
+                } else {
+                    "⬇ Downloads locked — watch $REWARDS_REQUIRED short ads to unlock for 24 hours (${pass.progressLabel()})"
+                },
+                theme,
+            ))
+        }
 
         val scroll = ScrollView(this).apply {
             setBackgroundColor(Ui.bg(theme))
@@ -1456,6 +1502,11 @@ class MainActivity : Activity() {
         tab: BrowserTab,
         when_: DownloadWhen = DownloadWhen.NOW,
     ) {
+        if (!downloadsUnlocked()) {
+            pendingDownload = { startDownload(url, suggestedName, tab, when_) }
+            showUnlockSheet()
+            return
+        }
         if (settings.externalDownloadManager) {
             try {
                 startActivity(
@@ -1876,17 +1927,131 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // ---------- Rewarded download gate (3 ads = 24h pass) ----------
+
+    private fun downloadsUnlocked(): Boolean =
+        Prefs.downloadPass(this).downloadsUnlocked(
+            System.currentTimeMillis(), Prefs.isPro(this),
+        )
+
+    private fun onDownloadButtonTapped() {
+        if (downloadsUnlocked()) {
+            showMediaPicker(activeTab.detectedMedia)
+        } else {
+            pendingDownload = { showMediaPicker(activeTab.detectedMedia) }
+            showUnlockSheet()
+        }
+    }
+
+    /**
+     * Opt-in rewarded unlock sheet. Reward stated up front; only a
+     * completed ad (reward callback) increments the counter. No-fill /
+     * offline shows an honest retry — downloads are never permanently
+     * bricked by ad failure, the user can retry when ads load.
+     */
+    private fun showUnlockSheet() {
+        val pass = Prefs.downloadPass(this)
+        val now = System.currentTimeMillis()
+        if (pass.downloadsUnlocked(now, Prefs.isPro(this))) {
+            pendingDownload?.invoke()
+            pendingDownload = null
+            return
+        }
+        AdsManager.preloadRewarded(applicationContext)
+        AlertDialog.Builder(this)
+            .setTitle("🔒 Unlock downloads ${pass.progressLabel()}")
+            .setMessage(
+                "Watch $REWARDS_REQUIRED short ads to unlock the download " +
+                    "button for 24 hours.\n\n" +
+                    "Progress: ${pass.progressLabel()} watched. " +
+                    "Closing an ad early doesn't count.\n\n" +
+                    "Forge Pro removes this and all ads.",
+            )
+            .setPositiveButton("▶ Watch ad (${pass.progressLabel()})") { _, _ ->
+                AdsManager.showRewarded(
+                    activity = this,
+                    onRewardEarned = {
+                        val updated = Prefs.downloadPass(this)
+                            .onRewardEarned(System.currentTimeMillis())
+                        Prefs.saveDownloadPass(this, updated)
+                        if (updated.passActive(System.currentTimeMillis())) {
+                            Prefs.saveLastRewardUnlockMs(
+                                this, System.currentTimeMillis(),
+                            )
+                            Toast.makeText(
+                                this,
+                                "⬇ Downloads unlocked for 24 hours!",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            val pending = pendingDownload
+                            pendingDownload = null
+                            if (activeTab.isHome) showHome()
+                            pending?.invoke()
+                        } else {
+                            Toast.makeText(
+                                this,
+                                "Counted ${updated.progressLabel()} — " +
+                                    "${REWARDS_REQUIRED - updated.rewardsEarned} to go",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            showUnlockSheet()
+                        }
+                    },
+                    onClosedWithoutReward = {
+                        Toast.makeText(
+                            this,
+                            "Ad closed early — that one didn't count. " +
+                                "Progress stays ${Prefs.downloadPass(this).progressLabel()}.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                        showUnlockSheet()
+                    },
+                    onUnavailable = {
+                        AlertDialog.Builder(this)
+                            .setTitle("No ad available right now")
+                            .setMessage(
+                                "The ad didn't load (no fill or offline), so " +
+                                    "nothing was counted. Check your connection " +
+                                    "and try again in a moment — your progress " +
+                                    "(${Prefs.downloadPass(this).progressLabel()}) is saved.",
+                            )
+                            .setPositiveButton("Retry") { _, _ -> showUnlockSheet() }
+                            .setNegativeButton("Later", null)
+                            .show()
+                    },
+                )
+            }
+            .setNeutralButton("⭐ Forge Pro") { _, _ -> showProUpsell() }
+            .setNegativeButton("Not now", null)
+            .show()
+    }
+
+    /** Interstitial (capped) after a download completes — never on open. */
+    private fun onDownloadsChanged() {
+        val completed = DownloadEngine.queue.all()
+            .filter { it.state == com.xanforge.forgebrowser.core.DownloadState.COMPLETED }
+            .map { it.id }
+        val newly = completed.filter { it !in seenCompletedIds }
+        seenCompletedIds += completed
+        if (newly.isNotEmpty() && !isFinishing) {
+            AdsManager.maybeShowInterstitial(this)
+        }
+    }
+
     private fun showProUpsell() {
         val benefits = """
-            Free (current): browsing, video download button, status saver,
-            ad-block, reader mode, ${MonetizationConfig.FREE_MAX_CONCURRENT} downloads at once.
+            Free (current): browsing, status saver, ad-block, reader mode,
+            ${MonetizationConfig.FREE_MAX_CONCURRENT} downloads at once.
+            Download button unlocks by watching $REWARDS_REQUIRED short ads
+            (24-hour pass), and free shows banner/interstitial ads.
 
             Forge Pro adds:
+            • Download button always unlocked — no rewarded ads
             • Up to ${MonetizationConfig.PRO_MAX_CONCURRENT} downloads at once
             • Media quality picker
             • HLS stream downloads (open streams)
             • Wi-Fi / off-peak download scheduling
-            • No ads
+            • No ads anywhere
 
             Planned price: ${MonetizationConfig.PRO_PRICE_PLACEHOLDER}
             Pro is not on sale yet.
@@ -1952,6 +2117,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        DownloadEngine.removeListener(downloadListener)
+        homeBanner?.destroy()
         saveSession()
         tabs.forEach { it.webView?.destroy() }
         super.onDestroy()

@@ -15,6 +15,8 @@ import android.webkit.WebStorage
 import com.xanforge.forgebrowser.core.AppSettingsModel
 import com.xanforge.forgebrowser.core.AppTheme
 import com.xanforge.forgebrowser.core.SearchEngine
+import com.xanforge.forgebrowser.core.REWARDS_REQUIRED
+import com.xanforge.forgebrowser.core.formatPassRemaining
 
 /** All toggles in one place (Titanium-style appearance/privacy settings). */
 class SettingsActivity : Activity() {
@@ -180,6 +182,32 @@ class SettingsActivity : Activity() {
             theme,
         ))
 
+        section("Ads & download pass")
+        val pass = Prefs.downloadPass(this)
+        val nowMs = System.currentTimeMillis()
+        column.addView(Ui.smallLabel(
+            this,
+            when {
+                Prefs.isPro(this) ->
+                    "⭐ Forge Pro: downloads always unlocked, no ads."
+                pass.passActive(nowMs) ->
+                    "⬇ Download pass active — " +
+                        "${formatPassRemaining(pass.passRemainingMs(nowMs))}. " +
+                        "After it expires, watch $REWARDS_REQUIRED short ads to renew."
+                else ->
+                    "🔒 Downloads locked (${pass.progressLabel()}). Tap the " +
+                        "download button and watch $REWARDS_REQUIRED short ads " +
+                        "to unlock for 24 hours. Free tier shows banner/" +
+                        "interstitial ads; Pro removes all ads."
+            },
+            theme,
+        ))
+        if (AdsManager.privacyOptionsRequired(this)) {
+            column.addView(Ui.button(this, "🔐 Ad privacy options") {
+                AdsManager.showPrivacyOptions(this)
+            })
+        }
+
         section("Data")
         column.addView(Ui.button(this, "🧹 Clear history") {
             Stores.saveHistory(this, emptyList())
@@ -194,7 +222,7 @@ class SettingsActivity : Activity() {
         section("About")
         column.addView(Ui.smallLabel(
             this,
-            "Forge Browser 0.3.0 by XanForge. Chrome-parity pack + Phoenix-style downloader + " +
+            "Forge Browser 0.3.1 by XanForge. AdMob ads + Chrome-parity pack + Phoenix-style downloader + " +
                 "status saver, Titanium-style privacy/reader controls. " +
                 "Chrome extensions need a Chromium fork and are on the roadmap, " +
                 "not faked here. YouTube/DRM downloads are not offered " +

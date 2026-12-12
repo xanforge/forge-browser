@@ -6,9 +6,34 @@ app's actual behavior and the Play Data Safety form._
 
 ## What Forge Browser collects
 
-**Nothing.** The current version of Forge Browser does not collect,
-store on our servers, sell, or share any personal data. There are no
-accounts, no analytics, no advertising SDKs, and no tracking.
+**We operate no servers and collect nothing ourselves.** There are no
+accounts and no analytics. Since v0.3.1 the free tier shows ads via
+**Google AdMob** (Google Mobile Ads SDK), described below. Forge Pro
+shows no ads.
+
+## Advertising (free tier, Google AdMob)
+
+- Ads are served by Google. To serve and measure ads, Google may
+  collect your **advertising ID (AD_ID)**, IP address, device/app
+  information, and ad-interaction data, under
+  [Google's Privacy Policy](https://policies.google.com/privacy) and
+  the AdMob partner terms. We do not receive your personal data from
+  Google; we see aggregated ad performance reports.
+- **Consent (UMP):** on first launch the app requests consent info
+  via Google's User Messaging Platform and shows a consent form where
+  required (e.g. EEA/UK). Ads only load if consent allows ad requests.
+  Where required, you can change your choice anytime in
+  Settings → Ad privacy options.
+- **Advertising ID:** you can reset it or opt out of ads
+  personalisation in Android Settings → Privacy → Ads. The app
+  declares the `com.google.android.gms.permission.AD_ID` permission
+  for this.
+- **Placements:** banner on the home/downloads screens, an occasional
+  interstitial after a download completes, and opt-in rewarded ads:
+  free users may watch 3 rewarded ads to unlock the download button
+  for 24 hours. Rewarded ads only play when you tap to watch.
+- **Debug/test builds** use Google test ads, which collect no
+  production ad data.
 
 ## What stays on your device
 
@@ -44,8 +69,10 @@ policies. We operate no servers in between.
 
 ## Permissions
 
-- **Internet / network state** — to load pages, download files, and
-  respect Wi-Fi-only download settings.
+- **Internet / network state** — to load pages, download files,
+  respect Wi-Fi-only download settings, and load ads (free tier).
+- **Advertising ID (AD_ID)** — used by Google AdMob to serve/measure
+  ads on the free tier; resettable/opt-out in Android settings.
 - **Notifications / foreground service** — shows your download
   progress with pause/cancel while downloads run in the background.
 - **No storage permission** — downloads use the app folder; status
@@ -53,8 +80,8 @@ policies. We operate no servers in between.
 
 ## Future changes
 
-If a future version adds advertising, analytics, accounts, or payments,
-this policy will be updated **before** that version ships, describing
+If a future version adds analytics, accounts, or payments, this
+policy will be updated **before** that version ships, describing
 what is collected, why, and how to opt out where applicable.
 
 ## Contact

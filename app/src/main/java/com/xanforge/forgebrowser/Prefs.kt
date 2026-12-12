@@ -9,6 +9,8 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.xanforge.forgebrowser.core.AppSettingsModel
+import com.xanforge.forgebrowser.core.DownloadPassState
+import com.xanforge.forgebrowser.core.InterstitialPolicy
 import com.xanforge.forgebrowser.core.AppTheme
 import com.xanforge.forgebrowser.core.Bookmark
 import com.xanforge.forgebrowser.core.DialRules
@@ -103,6 +105,53 @@ object Prefs {
     fun saveFilesTreeUri(ctx: Context, uri: String) {
         ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
             .putString("files_tree", uri).apply()
+    }
+
+    // ---- Monetization entitlement (v0.3.1 AdMob) ----
+
+    /** Permanent Pro flag (future Play Billing / license key). */
+    fun isPro(ctx: Context): Boolean =
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).getBoolean("pro", false)
+
+    fun downloadPass(ctx: Context): DownloadPassState {
+        val p = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+        return DownloadPassState(
+            rewardsEarned = p.getInt("reward_counter", 0),
+            passExpiryMs = p.getLong("download_pass_expiry", 0L),
+        )
+    }
+
+    fun saveDownloadPass(ctx: Context, state: DownloadPassState) {
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
+            .putInt("reward_counter", state.rewardsEarned)
+            .putLong("download_pass_expiry", state.passExpiryMs)
+            .apply()
+    }
+
+    fun lastRewardUnlockMs(ctx: Context): Long =
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+            .getLong("last_reward_unlock", 0L)
+
+    fun saveLastRewardUnlockMs(ctx: Context, ms: Long) {
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
+            .putLong("last_reward_unlock", ms).apply()
+    }
+
+    fun interstitialState(ctx: Context): InterstitialPolicy.State {
+        val p = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+        return InterstitialPolicy.State(
+            lastShownMs = p.getLong("interstitial_last", 0L),
+            shownToday = p.getInt("interstitial_count", 0),
+            dayKey = p.getLong("interstitial_day", 0L),
+        )
+    }
+
+    fun saveInterstitialState(ctx: Context, state: InterstitialPolicy.State) {
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
+            .putLong("interstitial_last", state.lastShownMs)
+            .putInt("interstitial_count", state.shownToday)
+            .putLong("interstitial_day", state.dayKey)
+            .apply()
     }
 
     fun cachedHeadlines(ctx: Context): String =

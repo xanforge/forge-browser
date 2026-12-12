@@ -2,23 +2,48 @@
 
 Honest routes, ranked by how soon they can realistically pay. **No route
 below is income until the accounts, fees, and policy steps listed are
-done.** Nothing in the app currently charges money or shows ads: the
-Free/Pro flags (`core/Monetization.kt`) and ad-slot placeholders are
-architecture only.
+done.** As of v0.3.1 ads are integrated (below); nothing charges money
+yet (no payment flow).
 
 ## What exists in code today
 
-- `MonetizationConfig` — Free tier by default (browsing, video download
-  button, status saver, ad-block, reader mode, 2 concurrent downloads,
-  pause/resume). Pro gates unchanged: up to 8 concurrent downloads,
-  media quality picker, HLS downloads, Wi-Fi/off-peak scheduling,
-  ad-free. The Phoenix/Titanium merge (0.2.0) and Chrome-parity pack (0.3.0) are all free-tier
-  value; ad slots remain off with no AdMob SDK or unit IDs.
+- `MonetizationConfig` — Free tier by default (browsing, status saver,
+  ad-block, reader mode, 2 concurrent downloads, pause/resume). Pro
+  gates: download button always unlocked, up to 8 concurrent
+  downloads, media quality picker, HLS downloads, Wi-Fi/off-peak
+  scheduling, ad-free.
 - A "⭐ Forge Pro" upsell dialog listing benefits with a placeholder
   price (₦1,500 one-time) and a waitlist button. **No payment flow.**
-- `AdSlotConfig` placeholders (Downloads screen, new-tab page), **off by
-  default, no ad SDK, no ad unit IDs**. An enabled slot without a real
-  unit ID is rejected in code, so fake IDs can't ship by accident.
+- **AdMob integrated (v0.3.1)**: Google Mobile Ads 23.6.0 + UMP
+  consent 3.1.0. AdMob account approved + identity verified
+  (publisher `pub-3099958969351774`). App + banner/interstitial/
+  rewarded units created; IDs live in `core/AdPolicy.kt` (`AdIds`).
+  **Debug builds use Google TEST app ID + test units; release uses
+  the real units** (manifest placeholder + `BuildConfig.DEBUG`).
+  Never serve/click real ads in testing — invalid traffic can get
+  the account limited or banned.
+- **Rewarded download gate (user-directed, 2026-12-12)**: free users
+  watch **3 rewarded ads** to unlock the download button for
+  **24 hours** (0/3 → 3/3 progress, only completed ads count,
+  counter/pass persisted, expiry shown on home + Settings).
+  No-fill/offline = honest retry, progress saved, downloads never
+  permanently bricked by ad failure. Pro bypasses entirely.
+  ⚠️ Policy caution: rewarded ads must remain clearly opt-in with the
+  reward stated up front (the unlock sheet does this, never
+  auto-plays). Gating a core feature behind 3 rewarded ads is
+  aggressive; AdMob/Play review may push back — be ready to soften
+  (1 ad, longer pass, or pass-per-download) if review objects.
+- **Banner**: adaptive, home + downloads only, never over browsing
+  content or the download FAB. **Interstitial**: after a download
+  completes, capped (4/day, 30 min apart, 2-min quiet after rewarded
+  unlock, never on app open). Pro: no banner/interstitial.
+- **`app-ads.txt`**: prepared at `docs/app-ads.txt`
+  (`google.com, pub-3099958969351774, DIRECT, f08c47fec0942fa0`).
+  To activate: host it at the root of the developer website domain
+  declared in the Play listing (e.g. `https://yourdomain/app-ads.txt`),
+  exactly as-is, publicly reachable. AdMob checks it during app
+  review; without a Play listing + hosted file, real ads won't serve
+  (test ads still work in debug).
 
 ## Routes, ranked
 
@@ -101,7 +126,8 @@ modules private if route 2/3 takes off.
 ## Accounts/fees checklist before revenue
 
 - [ ] Play Console — $25 one-time + identity verification
-- [ ] AdMob — free account, payments profile, `app-ads.txt` hosting
+- [x] AdMob — account approved + identity verified, app/units created, SDK integrated
+- [ ] `app-ads.txt` hosted on developer-website domain + Play listing (ads serve after review)
 - [ ] Privacy policy hosted at a public URL
 - [ ] Release signing keystore generated, backed up offline, never in git
 - [ ] Target SDK bumped to 36, signed .aab built and tested
