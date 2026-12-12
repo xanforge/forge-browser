@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.6 — 2026-12-12
+Phone file manager + junk clean.
+
+- **File/media access**: Files page asks Android for photos,
+  videos and music access (granular on Android 13+, legacy read
+  capped at Android 12). No access = designed prompt, no scan.
+- **Phone scan** via MediaStore (up to 20,000 files, background
+  thread) + Forge downloads folder.
+- **Categories with counts + sizes**: Photos, Videos, Music,
+  Documents, Downloads, Apps (APKs), Zips, WhatsApp, Instagram,
+  Other. App folders win, so WhatsApp/Instagram media counts
+  under its app. Tap a category for its file picker.
+- **Clean junk list**: Forge cache, large files (50 MB+), large
+  videos (20 MB+), old downloads (90+ days), possible duplicates
+  (extras only), tiny files — each with count + size.
+- **Picker**: tick files (tick/untick all), live total to free,
+  confirm dialog, then delete. Android 11+ uses the system
+  delete confirmation for other apps' media. Nothing deletes
+  unticked or unconfirmed.
+- Original Forge downloads + SAF picked folder, sort/open/
+  share/rename/delete kept.
+- 111 unit tests passing. Ads gate unchanged.
+
 ## 0.3.5 — 2026-12-12
 Phoenix-clean layout (reference-matched, no betting tiles).
 

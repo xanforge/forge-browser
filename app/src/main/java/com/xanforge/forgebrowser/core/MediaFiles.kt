@@ -201,3 +201,112 @@ object RssParser {
         "Al Jazeera" to "https://www.aljazeera.com/xml/rss/all.xml",
     )
 }
+
+// ---------- Phone file-manager categories + junk clean ----------
+
+enum class FileCategory(val label: String, val icon: String) {
+    PHOTOS("Photos", "🖼"),
+    VIDEOS("Videos", "🎬"),
+    MUSIC("Music", "🎵"),
+    DOCUMENTS("Documents", "📄"),
+    DOWNLOADS("Downloads", "⬇"),
+    APPS("Apps", "📱"),
+    ZIPS("Zips", "📦"),
+    WHATSAPP("WhatsApp", "💬"),
+    INSTAGRAM("Instagram", "📸"),
+    OTHER("Other", "📁"),
+}
+
+data class ScannedFile(
+    val name: String,
+    val path: String,
+    val sizeBytes: Long,
+    val modifiedMs: Long,
+    val mimeType: String? = null,
+)
+
+data class CategoryStat(
+    val category: FileCategory,
+    val count: Int,
+    val totalBytes: Long,
+)
+
+object FileCategories {
+    /** Category for a file by path + type. App folders win over kind,
+     *  so WhatsApp/Instagram media counts under its app. */
+    fun categoryOf(file: ScannedFile): FileCategory {
+        val path = file.path.lowercase()
+        val ext = FileKinds.extensionOf(file.name)
+        return when {
+            "whatsapp" in path || "com.whatsapp" in path -> FileCategory.WHATSAPP
+            "instagram" in path || "com.instagram" in path -> FileCategory.INSTAGRAM
+            ext == "apk" -> FileCategory.APPS
+            ext in setOf("zip", "rar", "7z", "tar", "gz") -> FileCategory.ZIPS
+            "/download" in path -> FileCategory.DOWNLOADS
+            else -> when (FileKinds.kindOf(file.name, file.mimeType)) {
+                FileKind.IMAGE -> FileCategory.PHOTOS
+                FileKind.VIDEO -> FileCategory.VIDEOS
+                FileKind.AUDIO -> FileCategory.MUSIC
+                FileKind.DOCUMENT -> FileCategory.DOCUMENTS
+                FileKind.ARCHIVE -> FileCategory.ZIPS
+                FileKind.OTHER -> FileCategory.OTHER
+            }
+        }
+    }
+
+    fun stats(files: List<ScannedFile>): List<CategoryStat> =
+        FileCategory.entries.map { cat ->
+            val inCat = files.filter { categoryOf(it) == cat }
+            CategoryStat(cat, inCat.size, inCat.sumOf { it.sizeBytes })
+        }
+
+    fun inCategory(files: List<ScannedFile>, cat: FileCategory): List<ScannedFile> =
+        files.filter { categoryOf(it) == cat }.sortedByDescending { it.sizeBytes }
+}
+
+enum class JunkKind(val label: String, val icon: String) {
+    CACHE("App cache (Forge)", "🗂"),
+    LARGE_FILES("Large files (50 MB+)", "🐘"),
+    LARGE_VIDEOS("Large videos (20 MB+)", "🎬"),
+    OLD_DOWNLOADS("Old downloads (90+ days)", "⬇"),
+    DUPLICATES("Possible duplicates", "⧉"),
+    EMPTY_FOLDERS("Empty / tiny files", "🕳"),
+}
+
+object JunkClean {
+    const val LARGE_BYTES = 50L * 1024 * 1024
+    const val LARGE_VIDEO_BYTES = 20L * 1024 * 1024
+    const val OLD_MS = 90L * 24 * 3600 * 1000
+
+    fun candidates(
+        files: List<ScannedFile>,
+        kind: JunkKind,
+        nowMs: Long,
+    ): List<ScannedFile> = when (kind) {
+        JunkKind.CACHE -> emptyList() // handled via cacheDir size, not scan
+        JunkKind.LARGE_FILES ->
+            files.filter { it.sizeBytes >= LARGE_BYTES }
+                .sortedByDescending { it.sizeBytes }
+        JunkKind.LARGE_VIDEOS ->
+            files.filter {
+                FileKinds.kindOf(it.name, it.mimeType) == FileKind.VIDEO &&
+                    it.sizeBytes >= LARGE_VIDEO_BYTES
+            }.sortedByDescending { it.sizeBytes }
+        JunkKind.OLD_DOWNLOADS ->
+            files.filter {
+                FileCategories.categoryOf(it) == FileCategory.DOWNLOADS &&
+                    nowMs - it.modifiedMs > OLD_MS
+            }.sortedBy { it.modifiedMs }
+        JunkKind.DUPLICATES -> {
+            val byKey = files.groupBy { it.name.lowercase() to it.sizeBytes }
+            byKey.values.filter { it.size > 1 }
+                .flatMap { it.drop(1) } // keep first copy, offer extras
+                .sortedByDescending { it.sizeBytes }
+        }
+        JunkKind.EMPTY_FOLDERS ->
+            files.filter { it.sizeBytes in 1..1024 }
+                .sortedBy { it.sizeBytes }
+    }
+
+    fun totalBytes(files: List<ScannedFile>): Long = files.sumOf { it.sizeBytes }
+}

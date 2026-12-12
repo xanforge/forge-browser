@@ -1323,7 +1323,7 @@ class MainActivity : Activity() {
             Triple("🎨", "Appearance", settings.theme.label),
             Triple("🔐", "Privacy & data", ""),
             Triple("🧹", "Clear browsing data…", "Choose"),
-            Triple("ℹ", "About Forge Browser", "v0.3.5"),
+            Triple("ℹ", "About Forge Browser", "v0.3.6"),
         )) { i ->
             if (i == 3) showClearData()
             else startActivity(Intent(this, SettingsActivity::class.java))
