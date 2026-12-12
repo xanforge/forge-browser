@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.3.4 — 2026-12-12
+UI refresh (no feature or ads-gate changes).
+
+- **Modern home**: hero card with time-aware greeting, brand mark,
+  pill search and a download-pass status chip (tap to start the
+  3-ads unlock when locked); section headers with pill actions.
+- **Quick-access tiles** are now rounded cards with ripple + press
+  scale, recognisable brand logos kept, plus an ember "Add" tile;
+  bookmarks are chips; quick actions are three equal cards.
+- **Omnibox pill**: raised rounded address bar with ember focus
+  ring, lock/site-info and voice inside; slim ember progress bar;
+  designed suggestions surface.
+- **Bottom bar** (thumb reach): Back · Forward · Home (ember) ·
+  Tabs with count · Menu. Top bar keeps logo, omnibox, downloads.
+- **Dark/light polish**: warm layered surfaces, hairline strokes,
+  ember gradient (hero accents, FAB, primary buttons), correct
+  status/nav bar colours and light-status-bar icons in light theme,
+  incognito purple chrome kept.
+- **Motion**: staggered fade-and-rise home sections, press-scale on
+  tiles/cards/buttons, download FAB pop-in. Short and capped —
+  no infinite animations, low-RAM friendly.
+- **Empty states + skeletons**: designed cards for bookmarks,
+  shortcuts, news/videos (with retry), downloads, history, files
+  and status saver; skeleton cards while feeds first load.
+- News rows and short-video cards are rounded pressable cards with
+  clipped thumbnails and a pill play badge.
+- **Visible in-app Back**: ember circular ‹ button in the top bar
+  (plus Back in the bottom bar) — never rely on the phone button;
+  dims on home, forward dims when there's nowhere to go.
+- **Loading split fixed**: a full-area themed loading overlay
+  (logo, spinner, host name) covers the whole content area until
+  first paint; WebView/container backgrounds match the theme (no
+  white flash) and the progress bar reserves its space, so the
+  screen no longer splits dark-top/blank-bottom while loading.
+- **Clear demarcation**: section headers are ember-ticked bands
+  with hairline strokes, dividers separate toolbar/content/bottom
+  bar, Settings sections use the same bands.
+- **Clear browsing data picker**: tick exactly what to clear —
+  history, cookies & site data, cache, download history (files
+  kept), bookmarks, reading list & saved pages, site settings,
+  suggestions — with time range and a live summary. Only the safe
+  three (history/cookies/cache) start ticked; nothing unticked is
+  touched. Same picker in menu and Settings.
+- Design tokens centralised in `core/UiDesign` (JVM-tested);
+  107 unit tests passing. AdMob IDs / 3-ads gate unchanged.
+
 ## 0.3.3 — 2026-12-12
 Retest: **every** quick-access tile still stopped the app (not just X),
 and tiles showed plain orange letters instead of app logos.

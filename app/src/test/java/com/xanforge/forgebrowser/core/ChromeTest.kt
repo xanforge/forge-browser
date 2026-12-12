@@ -157,4 +157,24 @@ class ChromeTest {
         assertNotNull(QrCode.encode(long))
         assertNull(QrCode.encode("x".repeat(QrCode.maxBytes() + 50)))
     }
+
+    // --- Clear browsing data picker ---
+    @Test fun clearDefaultsAreSafeThree() {
+        assertEquals(
+            setOf(ClearCategory.HISTORY, ClearCategory.COOKIES, ClearCategory.CACHE),
+            ClearDataRules.defaultSelection(),
+        )
+        // Destructive extras must never be pre-ticked.
+        assertFalse(ClearCategory.BOOKMARKS.defaultChecked)
+        assertFalse(ClearCategory.DOWNLOADS.defaultChecked)
+    }
+
+    @Test fun clearSummaryNamesExactlyWhatClears() {
+        assertEquals("Nothing selected",
+            ClearDataRules.summary(emptySet(), ClearRange.ALL_TIME))
+        val text = ClearDataRules.summary(
+            setOf(ClearCategory.HISTORY), ClearRange.LAST_DAY)
+        assertTrue(text.contains("browsing history"))
+        assertFalse(text.contains("cookies"))
+    }
 }

@@ -31,33 +31,41 @@ class HistoryActivity : Activity() {
         Ui.styleList(this, settings.theme)
         title = "History & bookmarks"
 
-        val root = Ui.column(this, settings.theme)
+        val root = Ui.column(this, settings.theme).apply {
+            setPadding(Ui.dp(this@HistoryActivity, 16), Ui.dp(this@HistoryActivity, 12),
+                Ui.dp(this@HistoryActivity, 16), Ui.dp(this@HistoryActivity, 8))
+        }
+        root.addView(Ui.label(this, "History & bookmarks", settings.theme, 24f))
         val tabsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val historyBtn = Button(this).apply {
-            text = "🕘 History"; isAllCaps = false
-            setOnClickListener { showBookmarks = false; render() }
+        val historyBtn = Ui.button(this, "🕘 History", settings.theme) {
+            showBookmarks = false; render()
         }
-        val bookmarksBtn = Button(this).apply {
-            text = "🔖 Bookmarks"; isAllCaps = false
-            setOnClickListener { showBookmarks = true; render() }
+        val bookmarksBtn = Ui.button(this, "🔖 Bookmarks", settings.theme) {
+            showBookmarks = true; render()
         }
-        val clearBtn = Button(this).apply {
-            text = "🧹 Clear"; isAllCaps = false
-            setOnClickListener {
-                if (showBookmarks) {
-                    Stores.saveBookmarks(this@HistoryActivity, emptyList())
-                } else {
-                    Stores.saveHistory(this@HistoryActivity, emptyList())
-                }
-                render()
+        val clearBtn = Ui.button(this, "🧹 Clear", settings.theme) {
+            if (showBookmarks) {
+                Stores.saveBookmarks(this@HistoryActivity, emptyList())
+            } else {
+                Stores.saveHistory(this@HistoryActivity, emptyList())
             }
+            render()
+        }
+        listOf(historyBtn, bookmarksBtn, clearBtn).forEach {
+            it.layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+            ).apply { rightMargin = Ui.dp(this@HistoryActivity, 8) }
         }
         tabsRow.addView(historyBtn); tabsRow.addView(bookmarksBtn); tabsRow.addView(clearBtn)
         root.addView(tabsRow)
 
         searchInput = EditText(this).apply {
-            hint = "Search…"
+            hint = "⌕  Search history & bookmarks"
             isSingleLine = true
+            background = Ui.rounded(this@HistoryActivity, Ui.raised(settings.theme),
+                com.xanforge.forgebrowser.core.UiDesign.RADIUS_PILL, Ui.stroke(settings.theme))
+            setPadding(Ui.dp(this@HistoryActivity, 16), Ui.dp(this@HistoryActivity, 12),
+                Ui.dp(this@HistoryActivity, 16), Ui.dp(this@HistoryActivity, 12))
             setTextColor(Ui.text(settings.theme))
             setHintTextColor(Ui.muted(settings.theme))
             addTextChangedListener(object : android.text.TextWatcher {
@@ -73,6 +81,7 @@ class HistoryActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f,
             )
             setBackgroundColor(Ui.bg(settings.theme))
+            divider = null
         }
         adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf())
         listView.adapter = adapter
@@ -136,7 +145,9 @@ class HistoryActivity : Activity() {
         adapter.clear()
         adapter.addAll(
             if (rows.isEmpty()) {
-                listOf(if (showBookmarks) "No bookmarks yet" else "No history yet")
+                com.xanforge.forgebrowser.core.UiDesign
+                    .emptyState(if (showBookmarks) "bookmarks" else "history")
+                    .let { listOf("${it.icon}  ${it.title}\n\n${it.body}") }
             } else rows.map { it.first },
         )
         adapter.notifyDataSetChanged()

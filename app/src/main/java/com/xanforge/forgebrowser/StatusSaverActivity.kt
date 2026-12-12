@@ -67,9 +67,9 @@ class StatusSaverActivity : Activity() {
         val tree = Prefs.statusTreeUri(this)
         if (tree == null) {
             headerBox.addView(Ui.smallLabel(this, StatusFiles.PICKER_GUIDANCE, settings.theme))
-            headerBox.addView(Ui.button(this, "📂 Pick .Statuses folder") { pickFolder() })
+            headerBox.addView(Ui.button(this, "📂 Pick .Statuses folder", settings.theme) { pickFolder() })
             adapter.clear()
-            adapter.addAll(listOf("No folder picked yet"))
+            adapter.addAll(listOf("💬  Pick your .Statuses folder\n\nForge only reads the folder you choose — no broad storage permission."))
             adapter.notifyDataSetChanged()
             return
         }
@@ -80,8 +80,8 @@ class StatusSaverActivity : Activity() {
             settings.theme,
         ))
         val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        btnRow.addView(Ui.button(this, "↻ Refresh") { render() })
-        btnRow.addView(Ui.button(this, "📂 Change folder") { pickFolder() })
+        btnRow.addView(Ui.button(this, "↻ Refresh", settings.theme) { render() })
+        btnRow.addView(Ui.button(this, "📂 Change folder", settings.theme) { pickFolder() })
         headerBox.addView(btnRow)
         loadStatuses(Uri.parse(tree))
     }
@@ -169,7 +169,8 @@ class StatusSaverActivity : Activity() {
                 adapter.clear()
                 adapter.addAll(
                     if (sorted.isEmpty()) {
-                        listOf("No viewed statuses found. View some statuses in WhatsApp first, then refresh.")
+                        com.xanforge.forgebrowser.core.UiDesign.emptyState("status")
+                        .let { listOf("${it.icon}  ${it.title}\n\n${it.body}") }
                     } else {
                         sorted.map {
                             "${FileKinds.iconFor(it.item.kind)} ${it.item.name}\n" +

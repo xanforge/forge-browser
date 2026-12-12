@@ -44,8 +44,11 @@ class DownloadsActivity : Activity() {
         val settings = Prefs.settings(this)
         Ui.styleList(this, settings.theme)
         title = getString(R.string.downloads_title)
-        val root = Ui.column(this, settings.theme)
-        root.addView(Ui.label(this, "⬇ Downloads", settings.theme, 20f))
+        val root = Ui.column(this, settings.theme).apply {
+            setPadding(Ui.dp(this@DownloadsActivity, 16), Ui.dp(this@DownloadsActivity, 10),
+                Ui.dp(this@DownloadsActivity, 16), Ui.dp(this@DownloadsActivity, 10))
+        }
+        root.addView(Ui.label(this, "⬇ Downloads", settings.theme, 24f))
         root.addView(Ui.smallLabel(
             this,
             "Downloads keep running in the background (notification shows progress).",
@@ -54,6 +57,8 @@ class DownloadsActivity : Activity() {
         listView = ListView(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
             setBackgroundColor(Ui.bg(settings.theme))
+            divider = null
+            dividerHeight = Ui.dp(this@DownloadsActivity, 8)
         }
         adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, mutableListOf())
         listView.adapter = adapter
@@ -93,7 +98,8 @@ class DownloadsActivity : Activity() {
     private fun render() {
         val tasks = DownloadEngine.queue.all()
         val rows = if (tasks.isEmpty()) {
-            listOf("No downloads yet. When a video is detected, tap the orange ⬇ button, or tap a download link.")
+            com.xanforge.forgebrowser.core.UiDesign.emptyState("downloads")
+                .let { listOf("${it.icon}  ${it.title}\n\n${it.body}") }
         } else {
             tasks.map { task ->
                 val progress = task.progressPercent?.let { "$it%" } ?: "--%"

@@ -43,15 +43,15 @@ class ReaderActivity : Activity() {
             setTextColor(Ui.text(settings.theme))
         }
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        controls.addView(Ui.button(this, "A−") {
+        controls.addView(Ui.button(this, "A−", settings.theme) {
             fontSize = (fontSize - 2f).coerceAtLeast(13f)
             bodyView.textSize = fontSize
         })
-        controls.addView(Ui.button(this, "A＋") {
+        controls.addView(Ui.button(this, "A＋", settings.theme) {
             fontSize = (fontSize + 2f).coerceAtMost(30f)
             bodyView.textSize = fontSize
         })
-        controls.addView(Ui.button(this, "↗ Share") {
+        controls.addView(Ui.button(this, "↗ Share", settings.theme) {
             startActivity(
                 Intent.createChooser(
                     Intent(Intent.ACTION_SEND).apply {

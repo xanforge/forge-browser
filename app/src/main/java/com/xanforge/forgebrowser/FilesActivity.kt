@@ -80,7 +80,7 @@ class FilesActivity : Activity() {
             settings.theme,
         ))
         val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        btnRow.addView(Ui.button(this, "↕ Sort") {
+        btnRow.addView(Ui.button(this, "↕ Sort", settings.theme) {
             val options = arrayOf("Newest", "Oldest", "Name", "Size")
             AlertDialog.Builder(this)
                 .setTitle("Sort by")
@@ -90,8 +90,8 @@ class FilesActivity : Activity() {
                 }
                 .show()
         })
-        btnRow.addView(Ui.button(this, "📂 Pick folder") { pickFolder() })
-        btnRow.addView(Ui.button(this, "↻ Refresh") { render() })
+        btnRow.addView(Ui.button(this, "📂 Pick folder", settings.theme) { pickFolder() })
+        btnRow.addView(Ui.button(this, "↻ Refresh", settings.theme) { render() })
         headerBox.addView(btnRow)
 
         val found = mutableListOf<Row>()
@@ -117,7 +117,8 @@ class FilesActivity : Activity() {
         adapter.clear()
         adapter.addAll(
             if (rows.isEmpty()) {
-                listOf("No files yet. Downloads and saved statuses land here.")
+                com.xanforge.forgebrowser.core.UiDesign.emptyState("files")
+                .let { listOf("${it.icon}  ${it.title}\n\n${it.body}") }
             } else {
                 rows.map {
                     "${FileKinds.iconFor(it.entry.kind)} ${it.entry.name}\n" +

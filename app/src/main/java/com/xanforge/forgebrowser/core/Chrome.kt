@@ -285,7 +285,31 @@ enum class ClearRange(val label: String, val windowMs: Long?) {
     ALL_TIME("All time", null),
 }
 
+/** One tickable category in the Clear browsing data picker. */
+enum class ClearCategory(val label: String, val description: String, val defaultChecked: Boolean) {
+    HISTORY("Browsing history", "Pages you visited", true),
+    COOKIES("Cookies & site data", "Signs you out of most sites", true),
+    CACHE("Cached images & files", "Frees space; pages reload slower once", true),
+    DOWNLOADS("Download history", "List only — downloaded files stay on your phone", false),
+    BOOKMARKS("Bookmarks", "Saved favourite pages", false),
+    READING_LIST("Reading list & saved pages", "Save-for-later items and offline pages", false),
+    SITE_SETTINGS("Site settings", "Per-site JavaScript/cookie/desktop choices", false),
+    SEARCH_SUGGESTIONS("Search & address suggestions", "Clears with history", false),
+}
+
 object ClearDataRules {
+    /** Categories ticked by default: the safe, expected three. */
+    fun defaultSelection(): Set<ClearCategory> =
+        ClearCategory.entries.filter { it.defaultChecked }.toSet()
+
+    /** Human summary of exactly what will be cleared; empty = nothing. */
+    fun summary(selected: Set<ClearCategory>, range: ClearRange): String {
+        if (selected.isEmpty()) return "Nothing selected"
+        val names = ClearCategory.entries.filter { it in selected }
+            .joinToString(", ") { it.label.lowercase() }
+        return "Clear $names (${range.label.lowercase()})"
+    }
+
     /** History entries surviving a clear of [range] at [nowMs]. */
     fun historyAfterClear(
         entries: List<HistoryEntry>,

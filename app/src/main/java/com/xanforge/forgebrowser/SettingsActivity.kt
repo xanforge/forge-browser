@@ -38,11 +38,14 @@ class SettingsActivity : Activity() {
 
     private fun render() {
         Ui.styleList(this, theme)
-        val column = Ui.column(this, theme)
-        column.addView(Ui.label(this, "⚙ Settings", theme, 22f))
+        val column = Ui.column(this, theme).apply {
+            setPadding(Ui.dp(this@SettingsActivity, 16), Ui.dp(this@SettingsActivity, 10),
+                Ui.dp(this@SettingsActivity, 16), Ui.dp(this@SettingsActivity, 24))
+        }
+        column.addView(Ui.label(this, "⚙ Settings", theme, 24f))
 
         fun section(title: String) {
-            column.addView(Ui.label(this, title, theme, 17f))
+            column.addView(Ui.sectionHeader(this, title, theme))
         }
 
         fun toggle(label: String, desc: String, value: Boolean, onChange: (Boolean) -> Unit) {
@@ -155,7 +158,7 @@ class SettingsActivity : Activity() {
                 "Ads allowed on: ${settings.adBlockAllowlist.joinToString(", ")}",
                 theme,
             ))
-            column.addView(Ui.button(this, "Clear ad-block allowlist") {
+            column.addView(Ui.button(this, "Clear ad-block allowlist", theme) {
                 settings = settings.copy(adBlockAllowlist = emptySet())
                 save(); render()
             })
@@ -203,20 +206,22 @@ class SettingsActivity : Activity() {
             theme,
         ))
         if (AdsManager.privacyOptionsRequired(this)) {
-            column.addView(Ui.button(this, "🔐 Ad privacy options") {
+            column.addView(Ui.button(this, "🔐 Ad privacy options", theme) {
                 AdsManager.showPrivacyOptions(this)
             })
         }
 
         section("Data")
-        column.addView(Ui.button(this, "🧹 Clear history") {
-            Stores.saveHistory(this, emptyList())
-            Toast.makeText(this, "History cleared", Toast.LENGTH_SHORT).show()
-        })
-        column.addView(Ui.button(this, "🍪 Clear cookies & site data") {
-            CookieManager.getInstance().removeAllCookies(null)
-            WebStorage.getInstance().deleteAllData()
-            Toast.makeText(this, "Cookies & site data cleared", Toast.LENGTH_SHORT).show()
+        column.addView(Ui.smallLabel(
+            this,
+            "Choose exactly what to clear — history, cookies, cache, " +
+                "download history and more. Unticked items are kept.",
+            theme,
+        ))
+        column.addView(Ui.button(this, "🧹 Clear browsing data…", theme, primary = true) {
+            ClearDataDialog.show(this, theme) {
+                // No live WebViews here; cacheDir is cleared by the dialog.
+            }
         })
 
         section("Diagnostics")
@@ -233,14 +238,14 @@ class SettingsActivity : Activity() {
             theme,
         ))
         if (lastCrash != null) {
-            column.addView(Ui.button(this, "📋 Copy crash log") {
+            column.addView(Ui.button(this, "📋 Copy crash log", theme) {
                 val cm = getSystemService(android.content.ClipboardManager::class.java)
                 cm?.setPrimaryClip(
                     android.content.ClipData.newPlainText("Forge crash log", lastCrash),
                 )
                 Toast.makeText(this, "Crash log copied", Toast.LENGTH_SHORT).show()
             })
-            column.addView(Ui.button(this, "🧹 Clear crash log") {
+            column.addView(Ui.button(this, "🧹 Clear crash log", theme) {
                 CrashLog.clear(this)
                 render()
             })
@@ -249,7 +254,7 @@ class SettingsActivity : Activity() {
         section("About")
         column.addView(Ui.smallLabel(
             this,
-            "Forge Browser 0.3.3 by XanForge. AdMob ads + Chrome-parity pack + Phoenix-style downloader + " +
+            "Forge Browser 0.3.4 by XanForge. AdMob ads + Chrome-parity pack + Phoenix-style downloader + " +
                 "status saver, Titanium-style privacy/reader controls. " +
                 "Chrome extensions need a Chromium fork and are on the roadmap, " +
                 "not faked here. YouTube/DRM downloads are not offered " +

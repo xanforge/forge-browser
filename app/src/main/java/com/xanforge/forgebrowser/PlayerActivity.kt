@@ -47,16 +47,16 @@ class PlayerActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        controls.addView(Ui.button(this, "▶ Play / Pause") {
+        controls.addView(Ui.button(this, "▶ Play / Pause", settings.theme) {
             if (videoView.isPlaying) videoView.pause() else videoView.start()
         })
-        controls.addView(Ui.button(this, "⏪ 10s") {
+        controls.addView(Ui.button(this, "⏪ 10s", settings.theme) {
             videoView.seekTo((videoView.currentPosition - 10_000).coerceAtLeast(0))
         })
-        controls.addView(Ui.button(this, "⏩ 10s") {
+        controls.addView(Ui.button(this, "⏩ 10s", settings.theme) {
             videoView.seekTo(videoView.currentPosition + 10_000)
         })
-        controls.addView(Ui.button(this, "⛶ Fullscreen") {
+        controls.addView(Ui.button(this, "⛶ Fullscreen", settings.theme) {
             requestedOrientation =
                 if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE) {
                     ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED

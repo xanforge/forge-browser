@@ -3,6 +3,12 @@ package com.xanforge.forgebrowser
 import android.app.Activity
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
+import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -23,6 +29,7 @@ import com.xanforge.forgebrowser.core.SiteSettings
 import com.xanforge.forgebrowser.core.SiteSettingsRules
 import com.xanforge.forgebrowser.core.SpeedDial
 import com.xanforge.forgebrowser.core.StoreCodec
+import com.xanforge.forgebrowser.core.UiDesign
 import java.io.File
 
 /** SharedPreferences-backed settings + private-file stores. */
@@ -248,57 +255,208 @@ object Stores {
         )
 }
 
-/** Forge theme colours + tiny view helpers (no AndroidX, programmatic UI). */
+/** Forge theme colours + view helpers (no AndroidX, programmatic UI).
+ *  v0.3.4: layered warm surfaces, ember gradient, rounded cards/pills,
+ *  press + fade motion, designed empty states. Tokens live in
+ *  core/UiDesign so dark/light cannot drift apart. */
 object Ui {
-    val ORANGE: Int = Color.rgb(230, 81, 0)
+    val ORANGE: Int = UiDesign.EMBER_START
+    val AMBER: Int = UiDesign.EMBER_END
 
-    fun bg(theme: AppTheme): Int = when (theme) {
-        AppTheme.FORGE_DARK -> Color.rgb(22, 22, 26)
-        AppTheme.LIGHT -> Color.rgb(250, 250, 250)
-    }
-
-    fun surface(theme: AppTheme): Int = when (theme) {
-        AppTheme.FORGE_DARK -> Color.rgb(36, 36, 44)
-        AppTheme.LIGHT -> Color.WHITE
-    }
-
-    fun text(theme: AppTheme): Int = when (theme) {
-        AppTheme.FORGE_DARK -> Color.rgb(240, 240, 240)
-        AppTheme.LIGHT -> Color.rgb(24, 24, 24)
-    }
-
-    fun muted(theme: AppTheme): Int = when (theme) {
-        AppTheme.FORGE_DARK -> Color.rgb(170, 170, 180)
-        AppTheme.LIGHT -> Color.rgb(100, 100, 100)
-    }
-
-    fun incognitoBg(): Int = Color.rgb(42, 32, 64)
+    private fun dark(theme: AppTheme) = theme == AppTheme.FORGE_DARK
+    fun bg(theme: AppTheme): Int = UiDesign.bg(dark(theme))
+    fun surface(theme: AppTheme): Int = UiDesign.surface(dark(theme))
+    fun raised(theme: AppTheme): Int = UiDesign.raised(dark(theme))
+    fun stroke(theme: AppTheme): Int = UiDesign.stroke(dark(theme))
+    fun text(theme: AppTheme): Int = UiDesign.text(dark(theme))
+    fun muted(theme: AppTheme): Int = UiDesign.muted(dark(theme))
+    fun emberSoft(theme: AppTheme): Int = UiDesign.emberSoft(dark(theme))
+    fun incognitoBg(): Int = UiDesign.INCOGNITO_BG
+    fun incognitoSurface(): Int = UiDesign.INCOGNITO_SURFACE
 
     fun dp(ctx: Context, value: Int): Int =
         (value * ctx.resources.displayMetrics.density).toInt()
+
+    /** Rounded filled drawable with optional hairline stroke. */
+    fun rounded(ctx: Context, fill: Int, radiusDp: Int, strokeColor: Int? = null): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(ctx, radiusDp).toFloat()
+            setColor(fill)
+            if (strokeColor != null) setStroke(maxOf(1, dp(ctx, 1)), strokeColor)
+        }
+
+    /** Ember brand gradient (hero, FAB, primary buttons). */
+    fun emberGradient(ctx: Context, radiusDp: Int): GradientDrawable =
+        GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(ORANGE, AMBER),
+        ).apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(ctx, radiusDp).toFloat()
+        }
+
+    fun card(ctx: Context, theme: AppTheme, radiusDp: Int = UiDesign.RADIUS_CARD): GradientDrawable =
+        rounded(ctx, surface(theme), radiusDp, stroke(theme))
+
+    /** Card background + ripple press feedback. */
+    fun pressable(ctx: Context, theme: AppTheme, radiusDp: Int = UiDesign.RADIUS_CARD): RippleDrawable =
+        RippleDrawable(
+            ColorStateList.valueOf(
+                Color.argb(if (dark(theme)) 46 else 32, 255, 143, 0),
+            ),
+            card(ctx, theme, radiusDp),
+            rounded(ctx, Color.WHITE, radiusDp),
+        )
+
+    /** Subtle scale-down while touched; never blocks the click. */
+    fun addPressScale(view: View) {
+        view.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> v.animate()
+                    .scaleX(UiDesign.PRESS_SCALE).scaleY(UiDesign.PRESS_SCALE)
+                    .setDuration(UiDesign.ANIM_PRESS_MS).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate()
+                    .scaleX(1f).scaleY(1f)
+                    .setDuration(UiDesign.ANIM_PRESS_MS).start()
+            }
+            false
+        }
+    }
+
+    /** Fade + rise entrance, staggered by section index. */
+    fun fadeIn(view: View, index: Int = 0) {
+        view.alpha = 0f
+        view.translationY = 18f
+        view.animate().alpha(1f).translationY(0f)
+            .setStartDelay(UiDesign.staggerDelayMs(index))
+            .setDuration(UiDesign.ANIM_FADE_MS).start()
+    }
 
     fun label(ctx: Context, text: String, theme: AppTheme, size: Float = 16f): TextView =
         TextView(ctx).apply {
             this.text = text
             textSize = size
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextColor(text(theme))
-            setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 4))
+            setPadding(dp(ctx, 4), dp(ctx, 14), dp(ctx, 4), dp(ctx, 6))
         }
+
+    /** Section header: title left, optional action text right. */
+    fun sectionHeader(
+        ctx: Context, title: String, theme: AppTheme,
+        action: String? = null, onAction: (() -> Unit)? = null,
+    ): LinearLayout = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        // Clear demarcation: ember tick, title, hairline rule to action.
+        background = rounded(ctx, emberSoft(theme), UiDesign.RADIUS_CHIP, stroke(theme))
+        setPadding(dp(ctx, 12), dp(ctx, 8), dp(ctx, 8), dp(ctx, 8))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply {
+            topMargin = dp(ctx, UiDesign.SPACE_SECTION)
+            bottomMargin = dp(ctx, 10)
+        }
+        addView(View(ctx).apply {
+            background = emberGradient(ctx, UiDesign.RADIUS_PILL)
+            layoutParams = LinearLayout.LayoutParams(dp(ctx, 4), dp(ctx, 20))
+                .apply { rightMargin = dp(ctx, 10) }
+        })
+        addView(TextView(ctx).apply {
+            text = title
+            textSize = 17f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(text(theme))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        if (action != null && onAction != null) {
+            addView(TextView(ctx).apply {
+                text = action
+                textSize = 13f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(ORANGE)
+                setPadding(dp(ctx, 12), dp(ctx, 6), dp(ctx, 4), dp(ctx, 6))
+                background = rounded(ctx, emberSoft(theme), UiDesign.RADIUS_PILL)
+                setOnClickListener { onAction() }
+            })
+        }
+    }
 
     fun smallLabel(ctx: Context, text: String, theme: AppTheme): TextView =
         TextView(ctx).apply {
             this.text = text
             textSize = 13f
             setTextColor(muted(theme))
-            setPadding(dp(ctx, 12), dp(ctx, 2), dp(ctx, 12), dp(ctx, 8))
+            setLineSpacing(0f, 1.25f)
+            setPadding(dp(ctx, 4), dp(ctx, 2), dp(ctx, 4), dp(ctx, 8))
         }
 
-    fun button(ctx: Context, text: String, onClick: () -> Unit): Button =
-        Button(ctx).apply {
-            this.text = text
-            isAllCaps = false
-            setOnClickListener { onClick() }
+    /** Pill button; primary = ember gradient, else raised surface. */
+    fun button(
+        ctx: Context, text: String, theme: AppTheme? = null,
+        primary: Boolean = false, onClick: () -> Unit,
+    ): Button = Button(ctx).apply {
+        this.text = text
+        isAllCaps = false
+        textSize = 14f
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        minHeight = dp(ctx, 44)
+        setPadding(dp(ctx, 16), dp(ctx, 8), dp(ctx, 16), dp(ctx, 8))
+        if (primary) {
+            setTextColor(Color.WHITE)
+            background = emberGradient(ctx, UiDesign.RADIUS_PILL)
+            elevation = dp(ctx, 3).toFloat()
+        } else if (theme != null) {
+            setTextColor(text(theme))
+            background = pressable(ctx, theme, UiDesign.RADIUS_PILL)
         }
+        addPressScale(this)
+        setOnClickListener { onClick() }
+    }
+
+    /** Designed empty state card (icon, title, guidance, optional CTA). */
+    fun emptyState(
+        ctx: Context, kind: String, theme: AppTheme,
+        cta: String? = null, onCta: (() -> Unit)? = null,
+    ): LinearLayout {
+        val e = UiDesign.emptyState(kind)
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = card(ctx, theme)
+            setPadding(dp(ctx, 24), dp(ctx, 28), dp(ctx, 24), dp(ctx, 28))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(ctx, 8); bottomMargin = dp(ctx, 8) }
+            addView(TextView(ctx).apply {
+                text = e.icon; textSize = 34f; gravity = Gravity.CENTER
+                background = rounded(ctx, emberSoft(theme), UiDesign.RADIUS_PILL)
+                setPadding(dp(ctx, 18), dp(ctx, 12), dp(ctx, 18), dp(ctx, 12))
+            })
+            addView(TextView(ctx).apply {
+                text = e.title; textSize = 17f; gravity = Gravity.CENTER
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(text(theme))
+                setPadding(0, dp(ctx, 14), 0, dp(ctx, 6))
+            })
+            addView(TextView(ctx).apply {
+                text = e.body; textSize = 13.5f; gravity = Gravity.CENTER
+                setTextColor(muted(theme)); setLineSpacing(0f, 1.35f)
+            })
+            if (cta != null && onCta != null) {
+                addView(button(ctx, cta, theme, primary = true, onClick = onCta).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply { topMargin = dp(ctx, 16) }
+                })
+            }
+            fadeIn(this)
+        }
+    }
 
     fun column(ctx: Context, theme: AppTheme): LinearLayout =
         LinearLayout(ctx).apply {
@@ -311,15 +469,23 @@ object Ui {
         }
 
     fun styleList(activity: Activity, theme: AppTheme) {
-        activity.window.statusBarColor = surface(theme)
+        activity.window.statusBarColor = bg(theme)
         activity.window.navigationBarColor = surface(theme)
+        if (android.os.Build.VERSION.SDK_INT >= 23) {
+            var flags = activity.window.decorView.systemUiVisibility
+            flags = if (dark(theme)) {
+                flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
+            } else {
+                flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            }
+            activity.window.decorView.systemUiVisibility = flags
+        }
     }
 
     fun divider(ctx: Context, theme: AppTheme): View = View(ctx).apply {
-        setBackgroundColor(muted(theme))
-        alpha = 0.3f
+        setBackgroundColor(stroke(theme))
         layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 2,
-        )
+            ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, dp(ctx, 1)),
+        ).apply { topMargin = dp(ctx, 6); bottomMargin = dp(ctx, 6) }
     }
 }
