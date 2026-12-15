@@ -14,6 +14,7 @@ import com.xanforge.forgebrowser.core.FileNames
 import com.xanforge.forgebrowser.core.NetworkType
 import com.xanforge.forgebrowser.core.ProgressTracker
 import com.xanforge.forgebrowser.core.ResumePolicy
+import com.xanforge.forgebrowser.core.RetryPolicy
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
@@ -21,6 +22,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 /**
  * Android-side download runner built on the pure-Kotlin core queue.
@@ -34,6 +37,12 @@ object DownloadEngine {
     val queue = DownloadQueue(maxConcurrent = 2, wifiOnly = false)
 
     private val executor = Executors.newFixedThreadPool(2)
+
+    private val retryScheduler: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor()
+
+    /** Automatic retries already used per task (manual retry resets). */
+    private val autoRetries = mutableMapOf<String, Int>()
 
     /** Per-task replay headers (Referer/UA/cookies). Memory only. */
     private val headersByTask = mutableMapOf<String, DownloadHeaders>()
@@ -134,6 +143,7 @@ object DownloadEngine {
     fun resume(id: String) {
         val task = queue.get(id) ?: return
         if (task.state == DownloadState.PAUSED || task.state == DownloadState.FAILED) {
+            synchronized(autoRetries) { autoRetries.remove(id) }
             queue.update(task.transitionTo(DownloadState.QUEUED))
             notifyChanged()
             pump()
@@ -190,7 +200,7 @@ object DownloadEngine {
                 val replay = synchronized(headersByTask) { headersByTask[id] }
                 setRequestProperty(
                     "User-Agent",
-                    replay?.userAgent ?: "ForgeBrowser/0.2 (Android)",
+                    replay?.userAgent ?: "ForgeBrowser/0.4 (Android)",
                 )
                 replay?.referer?.let { setRequestProperty("Referer", it) }
                 replay?.cookie?.let { setRequestProperty("Cookie", it) }
@@ -250,6 +260,11 @@ object DownloadEngine {
             }
             output?.close()
 
+            if (!RetryPolicy.isComplete(downloaded, total)) {
+                throw IllegalStateException(
+                    "Incomplete download: $downloaded of $total bytes",
+                )
+            }
             val current = queue.get(id) ?: return
             if (current.state == DownloadState.DOWNLOADING) {
                 queue.update(
@@ -258,18 +273,43 @@ object DownloadEngine {
                 )
             }
         } catch (e: Exception) {
-            val current = queue.get(id)
-            if (current != null && current.state == DownloadState.DOWNLOADING) {
-                queue.update(
-                    current.transitionTo(
-                        DownloadState.FAILED,
-                        errorMessage = e.message ?: e.javaClass.simpleName,
-                    ),
-                )
-            }
+            failOrRetry(id, e)
         } finally {
             notifyChanged()
             pump()
+        }
+    }
+
+    /**
+     * Marks a task FAILED, or — for retryable failures with budget
+     * left — requeues it automatically after backoff. The partial
+     * file stays on disk, so the retry resumes with HTTP Range
+     * instead of starting over on metered data.
+     */
+    private fun failOrRetry(id: String, e: Exception) {
+        val current = queue.get(id) ?: return
+        if (current.state != DownloadState.DOWNLOADING) return
+        val message = e.message ?: e.javaClass.simpleName
+        val used = synchronized(autoRetries) { autoRetries[id] ?: 0 }
+        if (RetryPolicy.shouldAutoRetry(message, used)) {
+            synchronized(autoRetries) { autoRetries[id] = used + 1 }
+            queue.update(
+                current.transitionTo(DownloadState.FAILED, errorMessage = message),
+            )
+            notifyChanged()
+            val delay = RetryPolicy.backoffMs(used) ?: 5_000L
+            retryScheduler.schedule({
+                val task = queue.get(id)
+                if (task != null && task.state == DownloadState.FAILED) {
+                    queue.update(task.transitionTo(DownloadState.QUEUED))
+                    notifyChanged()
+                    pump()
+                }
+            }, delay, TimeUnit.MILLISECONDS)
+        } else {
+            queue.update(
+                current.transitionTo(DownloadState.FAILED, errorMessage = message),
+            )
         }
     }
 
@@ -287,7 +327,7 @@ object DownloadEngine {
                     connectTimeout = 20_000
                     readTimeout = 30_000
                     instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", headers?.userAgent ?: "ForgeBrowser/0.2 (Android)")
+                    setRequestProperty("User-Agent", headers?.userAgent ?: "ForgeBrowser/0.4 (Android)")
                     headers?.referer?.let { setRequestProperty("Referer", it) }
                     headers?.cookie?.let { setRequestProperty("Cookie", it) }
                 }
@@ -321,7 +361,7 @@ object DownloadEngine {
                         connectTimeout = 20_000
                         readTimeout = 30_000
                         instanceFollowRedirects = true
-                        setRequestProperty("User-Agent", headers?.userAgent ?: "ForgeBrowser/0.2 (Android)")
+                        setRequestProperty("User-Agent", headers?.userAgent ?: "ForgeBrowser/0.4 (Android)")
                         headers?.referer?.let { setRequestProperty("Referer", it) }
                         headers?.cookie?.let { setRequestProperty("Cookie", it) }
                     }
@@ -349,15 +389,7 @@ object DownloadEngine {
                 )
             }
         } catch (e: Exception) {
-            val current = queue.get(id)
-            if (current != null && current.state == DownloadState.DOWNLOADING) {
-                queue.update(
-                    current.transitionTo(
-                        DownloadState.FAILED,
-                        errorMessage = e.message ?: e.javaClass.simpleName,
-                    ),
-                )
-            }
+            failOrRetry(id, e)
         } finally {
             notifyChanged()
             pump()

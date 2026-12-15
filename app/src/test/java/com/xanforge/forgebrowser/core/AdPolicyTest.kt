@@ -25,6 +25,25 @@ class AdPolicyTest {
     }
 
     @Test
+    fun `all real ids share one publisher and match app-ads txt`() {
+        assertEquals(AdIds.APP_ID_TEST, AdIds.appId(debug = true))
+        assertEquals(AdIds.APP_ID, AdIds.appId(debug = false))
+        val real = listOf(
+            AdIds.APP_ID, AdIds.BANNER_REAL,
+            AdIds.INTERSTITIAL_REAL, AdIds.REWARDED_REAL,
+        )
+        real.forEach {
+            assertTrue(it, it.startsWith("ca-app-" + AdIds.PUBLISHER_ID))
+        }
+        // The hosted app-ads.txt line must authorize the same publisher.
+        assertTrue(AdIds.APP_ADS_TXT_LINE.contains(AdIds.PUBLISHER_ID))
+        assertTrue(AdIds.APP_ADS_TXT_LINE.startsWith("google.com, "))
+        assertTrue(AdIds.APP_ADS_TXT_LINE.contains(", DIRECT, "))
+        // Test IDs are Google's publisher, never ours.
+        assertFalse(AdIds.APP_ID_TEST.contains(AdIds.PUBLISHER_ID))
+    }
+
+    @Test
     fun `free downloads locked until three rewarded ads complete`() {
         var state = DownloadPassState()
         assertFalse(state.downloadsUnlocked(now, isPro = false))

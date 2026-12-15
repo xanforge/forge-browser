@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.4.0 — 2026-12-15
+Download resilience for flaky mobile data.
+
+- **Auto-retry downloads**: network drops, timeouts, HTTP
+  408/429/5xx and truncated transfers requeue automatically
+  (up to 3 retries, 5s/15s/45s backoff) and resume from the
+  partial file with HTTP Range — no starting over on metered
+  data. Permanent failures (404/403/410, encrypted HLS) fail
+  immediately. Manual Retry resets the auto-retry budget.
+- **Integrity check**: a stream that ends before the promised
+  total size is no longer marked Completed; it is treated as
+  incomplete and auto-retried/resumed.
+- **Ad/tracker blocklist expanded** with more pop/push and
+  aggressive ad networks common on download sites.
+- Ads gate unchanged (3 rewarded ads = 24-hour download pass;
+  debug = Google test ads).
+- **Monetization hardening**: ad IDs centralised in `AdIds` (Gradle
+  parses the app IDs from it; publisher/app-ads.txt match is
+  unit-tested); UMP consent revocation drops preloaded ads at once
+  and the unlock sheet explains consent-blocked ads instead of
+  looping on no-fill; rewarded credit applies on dismiss (no dialog
+  stacking under the ad); interstitial cap consumed only by ads
+  that showed; no-fill preloads retry after 60s. Forge Pro upsell
+  is honestly "coming soon, not on sale" with on-device-only
+  interest saving. Landing-page APK is now a release-config build
+  (real ad units) instead of a debug/test-ads build.
+
 ## 0.3.8 — 2026-12-12
 Download links stay in Forge (Chrome escape fix).
 

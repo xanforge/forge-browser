@@ -45,6 +45,17 @@ class MonetizationTest {
     }
 
     @Test
+    fun `pro offer is honestly not on sale`() {
+        assertFalse(ProOffer.ON_SALE)
+        assertTrue(ProOffer.STATUS_LABEL.contains("not on sale", true))
+        assertTrue(ProOffer.WAITLIST_NOTE.contains("No email", true))
+        assertTrue(ProOffer.benefits.any { it.contains("No ads") })
+        assertTrue(
+            ProOffer.benefits.any { it.contains("always unlocked") },
+        )
+    }
+
+    @Test
     fun `an enabled ad slot without a real unit id is rejected`() {
         try {
             AdSlotConfig(AdPlacement.HOME_BANNER, enabled = true, unitId = null)

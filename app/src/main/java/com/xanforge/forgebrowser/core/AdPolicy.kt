@@ -15,9 +15,25 @@ package com.xanforge.forgebrowser.core
  * back; keep the sheet honest, never auto-play, and be ready to soften
  * (e.g. 1 ad, or pass-per-download) if review objects.
  */
+/**
+ * Single source of truth for every ad identifier. app/build.gradle.kts
+ * parses [APP_ID]/[APP_ID_TEST] from this file for the manifest
+ * placeholder, so the Gradle and Kotlin IDs can never drift apart.
+ * The publisher ID below must match docs/app-ads.txt (and the copy
+ * hosted at the developer-website root).
+ */
 object AdIds {
-    /** Real AdMob app ID (xanfurher9808 publisher account). */
+    const val PUBLISHER_ID = "pub-3099958969351774"
+
+    /** Real AdMob app ID — RELEASE builds only. */
     const val APP_ID = "ca-app-pub-3099958969351774~8644978320"
+
+    /** Google's official test app ID — DEBUG builds only. */
+    const val APP_ID_TEST = "ca-app-pub-3940256099942544~3347511713"
+
+    /** Exact line hosted in app-ads.txt at the website root. */
+    const val APP_ADS_TXT_LINE =
+        "google.com, pub-3099958969351774, DIRECT, f08c47fec0942fa0"
 
     // Real units — RELEASE builds only. Never serve/click these in testing.
     const val BANNER_REAL = "ca-app-pub-3099958969351774/6080852171"
@@ -29,6 +45,7 @@ object AdIds {
     const val INTERSTITIAL_TEST = "ca-app-pub-3940256099942544/1033173712"
     const val REWARDED_TEST = "ca-app-pub-3940256099942544/5224354917"
 
+    fun appId(debug: Boolean) = if (debug) APP_ID_TEST else APP_ID
     fun banner(debug: Boolean) = if (debug) BANNER_TEST else BANNER_REAL
     fun interstitial(debug: Boolean) = if (debug) INTERSTITIAL_TEST else INTERSTITIAL_REAL
     fun rewarded(debug: Boolean) = if (debug) REWARDED_TEST else REWARDED_REAL

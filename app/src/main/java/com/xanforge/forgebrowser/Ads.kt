@@ -2,6 +2,8 @@ package com.xanforge.forgebrowser
 
 import android.app.Activity
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -47,6 +49,16 @@ object AdsManager {
     private var interstitial: InterstitialAd? = null
     private var rewarded: RewardedAd? = null
     private var rewardedLoading = false
+    private var interstitialLoading = false
+    private val retryHandler = Handler(Looper.getMainLooper())
+
+    /** One delayed retry after a no-fill/offline load failure. */
+    private fun scheduleRetry(context: Context, rewardedAd: Boolean) {
+        retryHandler.postDelayed({
+            if (!canRequestAds) return@postDelayed
+            if (rewardedAd) preloadRewarded(context) else preloadInterstitial(context)
+        }, RETRY_DELAY_MS)
+    }
 
     /** Call once from MainActivity.onCreate. [onReady] fires when ads may load. */
     fun initWithConsent(activity: Activity, onReady: () -> Unit = {}) {
@@ -93,7 +105,28 @@ object AdsManager {
             ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
 
     fun showPrivacyOptions(activity: Activity) {
-        UserMessagingPlatform.showPrivacyOptionsForm(activity) { }
+        UserMessagingPlatform.showPrivacyOptionsForm(activity) {
+            // The user may have revoked consent: re-read UMP state and
+            // stop requesting/showing ads immediately if so.
+            refreshConsentState(activity)
+        }
+    }
+
+    /**
+     * Re-sync [canRequestAds] with UMP after a privacy-options change.
+     * Revocation drops preloaded ads so nothing stale can still show.
+     */
+    fun refreshConsentState(context: Context) {
+        val allowed = UserMessagingPlatform.getConsentInformation(context)
+            .canRequestAds()
+        canRequestAds = allowed
+        if (!allowed) {
+            interstitial = null
+            rewarded = null
+        } else if (initialized) {
+            preloadInterstitial(context.applicationContext)
+            preloadRewarded(context.applicationContext)
+        }
     }
 
     // ---- Banner (home + downloads only, never over browsing/FAB) ----
@@ -117,7 +150,8 @@ object AdsManager {
     // ---- Interstitial (after download completes, frequency-capped) ----
 
     private fun preloadInterstitial(context: Context) {
-        if (!canRequestAds || interstitial != null) return
+        if (!canRequestAds || interstitial != null || interstitialLoading) return
+        interstitialLoading = true
         InterstitialAd.load(
             context,
             AdIds.interstitial(BuildConfig.DEBUG),
@@ -125,10 +159,13 @@ object AdsManager {
             object : InterstitialAdLoadCallback() {
                 override fun onAdLoaded(ad: InterstitialAd) {
                     interstitial = ad
+                    interstitialLoading = false
                 }
 
                 override fun onAdFailedToLoad(error: LoadAdError) {
                     interstitial = null
+                    interstitialLoading = false
+                    scheduleRetry(context, rewardedAd = false)
                 }
             },
         )
@@ -155,6 +192,13 @@ object AdsManager {
         }
         interstitial = null
         ad.fullScreenContentCallback = object : FullScreenContentCallback() {
+            override fun onAdShowedFullScreenContent() {
+                // Frequency cap is consumed only by an ad that showed.
+                Prefs.saveInterstitialState(
+                    activity, InterstitialPolicy.onShown(state, now),
+                )
+            }
+
             override fun onAdDismissedFullScreenContent() {
                 preloadInterstitial(activity.applicationContext)
             }
@@ -163,7 +207,6 @@ object AdsManager {
                 preloadInterstitial(activity.applicationContext)
             }
         }
-        Prefs.saveInterstitialState(activity, InterstitialPolicy.onShown(state, now))
         ad.show(activity)
         return true
     }
@@ -186,6 +229,7 @@ object AdsManager {
                 override fun onAdFailedToLoad(error: LoadAdError) {
                     rewarded = null
                     rewardedLoading = false
+                    scheduleRetry(context, rewardedAd = true)
                 }
             },
         )
@@ -200,6 +244,8 @@ object AdsManager {
      * (no-fill/offline) — caller shows an honest retry message; the
      * counter is never incremented for an ad that didn't complete.
      */
+    private const val RETRY_DELAY_MS = 60_000L
+
     fun showRewarded(
         activity: Activity,
         onRewardEarned: () -> Unit,
@@ -217,7 +263,11 @@ object AdsManager {
         ad.fullScreenContentCallback = object : FullScreenContentCallback() {
             override fun onAdDismissedFullScreenContent() {
                 preloadRewarded(activity.applicationContext)
-                if (!earned) onClosedWithoutReward()
+                // Fire the outcome only now: showing the next unlock
+                // sheet while the ad is still fullscreen stacks dialogs
+                // underneath it. Credit still comes solely from the
+                // reward-earned callback below.
+                if (earned) onRewardEarned() else onClosedWithoutReward()
             }
 
             override fun onAdFailedToShowFullScreenContent(error: AdError) {
@@ -225,9 +275,6 @@ object AdsManager {
                 onUnavailable()
             }
         }
-        ad.show(activity) {
-            earned = true
-            onRewardEarned()
-        }
+        ad.show(activity) { earned = true }
     }
 }

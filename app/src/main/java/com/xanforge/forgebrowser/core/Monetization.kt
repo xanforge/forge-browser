@@ -78,3 +78,30 @@ data class MonetizationConfig(
         const val PRO_PRICE_PLACEHOLDER = "₦1,500 one-time (placeholder)"
     }
 }
+
+/**
+ * Forge Pro offer scaffolding. Pro is NOT on sale: there is no payment
+ * flow, no license server and no Play Billing yet, so the upsell must
+ * say "coming soon" and never imply a purchase or a real waitlist.
+ * "I'm interested" is stored on-device only (Prefs) as a demand
+ * signal for the user themselves; nothing is sent anywhere. When a
+ * payment route exists (Play Billing after the $25 console fee, or a
+ * direct license), flip [ON_SALE] and wire the entitlement setter —
+ * the feature gates above already key off Tier.PRO.
+ */
+object ProOffer {
+    const val ON_SALE = false
+    const val STATUS_LABEL = "Coming soon — not on sale yet"
+    const val WAITLIST_NOTE =
+        "Tapping \"I'm interested\" only saves your interest on this " +
+            "phone. No email, account or payment is collected."
+
+    val benefits: List<String> = listOf(
+        "Download button always unlocked — no rewarded ads",
+        "Up to ${MonetizationConfig.PRO_MAX_CONCURRENT} downloads at once",
+        "Media quality picker",
+        "HLS stream downloads (open streams)",
+        "Wi-Fi / off-peak download scheduling",
+        "No ads anywhere",
+    )
+}

@@ -180,6 +180,16 @@ object Prefs {
     fun isPro(ctx: Context): Boolean =
         ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).getBoolean("pro", false)
 
+    /** Pro interest flag, on-device only (Pro is not on sale yet). */
+    fun proWaitlist(ctx: Context): Boolean =
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+            .getBoolean("pro_waitlist", false)
+
+    fun saveProWaitlist(ctx: Context, interested: Boolean) {
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean("pro_waitlist", interested).apply()
+    }
+
     fun downloadPass(ctx: Context): DownloadPassState {
         val p = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
         return DownloadPassState(

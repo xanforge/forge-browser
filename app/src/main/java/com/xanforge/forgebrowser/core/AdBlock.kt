@@ -63,6 +63,14 @@ object AdBlock {
         "inmobi.net", "adsmobi.com", "buzzcity.com", "leadbolt.net",
         "airpush.com", "senddroid.com", "mobfox.com", "inner-active.com",
         "ads.mopub.com", "ads.pubmatic.com", "prebid.org", "amazonaws.com.ads",
+        // Extra aggressive / pop / push networks (0.4.0)
+        "adcash.com", "bidvertiser.com", "clicksor.com", "infolinks.com",
+        "media.net", "yllix.com", "richpush.com", "propush.me",
+        "onclickalgo.com", "adx1.com", "monetag.com", "a-ads.com",
+        "coinzilla.com", "bitmedia.io", "adspyglass.com", "hilltopads.net",
+        "clickadu.com", "adsterra.com", "exoclick.com", "trafficjunky.com",
+        "juicyads.com", "popads.net", "popcash.net", "propellerads.com",
+        "smartadserver.com", "adform.com", "criteo.com", "taboola.com",
     )
 
     /** Normalised host of a URL (lowercase, no port, no leading www.). */

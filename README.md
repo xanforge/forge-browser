@@ -4,7 +4,7 @@ An Android-first browser with a **built-in file/media downloader**, built by
 [XanForge](https://github.com/xanforge) for phone users who pay for every
 megabyte.
 
-> **Status: v0.3.8, debug APK built with AdMob integrated.**
+> **Status: v0.4.0, debug APK built with AdMob integrated.**
 > Chrome-parity pack on top of the Phoenix + Titanium merge, plus
 > Google Mobile Ads: UMP consent, adaptive banner (home/downloads),
 > frequency-capped interstitial after downloads, and rewarded ads —
@@ -205,4 +205,4 @@ Gradle itself, runs the unit tests, and builds a debug APK artifact.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Copyright (c) 2026 Godbless Niboro (XanForge).
+MIT — see [LICENSE](LICENSE). Copyright (c) 2026 XanForge.

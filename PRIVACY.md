@@ -1,8 +1,8 @@
 # Forge Browser — Privacy Policy (draft)
 
-_Last updated: 12 December 2026. Draft for review before store
-submission; must be hosted at a public URL and kept in sync with the
-app's actual behavior and the Play Data Safety form._
+_Last updated: 15 December 2026. Hosted at
+https://xanforge.vercel.app/privacy.html — keep this file, that page
+and the future Play Data Safety form in sync with actual behavior._
 
 ## What Forge Browser collects
 
@@ -47,7 +47,8 @@ shows no ads.
   WhatsApp's `.Statuses` folder). It reads statuses you have already
   viewed so you can save copies; nothing is uploaded anywhere. You can
   revoke the folder access in Android settings at any time.
-- Home-page headlines are fetched from public BBC/Al Jazeera RSS feeds
+- Home-page headlines are fetched from public RSS feeds (BBC,
+  Al Jazeera, Nigerian outlets and others listed in the app)
   and cached on-device; no personal data is sent with those requests
   beyond a normal web request.
 - Reading list, recently-closed tabs, per-site settings, and pages
@@ -75,8 +76,10 @@ policies. We operate no servers in between.
   ads on the free tier; resettable/opt-out in Android settings.
 - **Notifications / foreground service** — shows your download
   progress with pause/cancel while downloads run in the background.
-- **No storage permission** — downloads use the app folder; status
-  saving and the file manager use folders you pick (SAF).
+- **Media/file access (only if you grant it)** — the file manager
+  can scan your phone's media by category after you grant Android
+  media permission; the Status Saver uses folders you pick (SAF).
+  Nothing is uploaded.
 
 ## Future changes
 
@@ -86,4 +89,5 @@ what is collected, why, and how to opt out where applicable.
 
 ## Contact
 
-Questions about this policy: XanForge — xandamaestro@gmail.com
+Questions about this policy: XanForge (Blxkhearted Xvn) via the
+[Forge Browser GitHub repository](https://github.com/xanforge/forge-browser).

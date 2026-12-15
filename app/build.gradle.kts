@@ -3,6 +3,21 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// AdMob app IDs are parsed from core/AdPolicy.kt (AdIds) — the single
+// source of truth — so the manifest placeholder can never drift from
+// the Kotlin ad-unit config. Debug = Google TEST app ID (never test
+// with real ads: invalid traffic can limit/ban the AdMob account);
+// release = the real app ID.
+val adPolicySource = file(
+    "src/main/java/com/xanforge/forgebrowser/core/AdPolicy.kt",
+).readText()
+fun adIdConstant(name: String): String =
+    Regex("const val $name = \"(ca-app-pub-[^\"]+)\"")
+        .find(adPolicySource)?.groupValues?.get(1)
+        ?: error("AdIds.$name not found in AdPolicy.kt")
+val admobAppIdReal = adIdConstant("APP_ID")
+val admobAppIdTest = adIdConstant("APP_ID_TEST")
+
 android {
     namespace = "com.xanforge.forgebrowser"
     compileSdk = 34
@@ -13,8 +28,8 @@ android {
         // (developed with the Infinix SMART 8 class of device in mind).
         minSdk = 26
         targetSdk = 34
-        versionCode = 11
-        versionName = "0.3.8"
+        versionCode = 12
+        versionName = "0.4.0"
     }
 
     buildFeatures {
@@ -24,10 +39,10 @@ android {
     buildTypes {
         debug {
             // Google TEST AdMob app ID in debug — never test with real ads.
-            manifestPlaceholders["admobAppId"] = "ca-app-pub-3940256099942544~3347511713"
+            manifestPlaceholders["admobAppId"] = admobAppIdTest
         }
         release {
-            manifestPlaceholders["admobAppId"] = "ca-app-pub-3099958969351774~8644978320"
+            manifestPlaceholders["admobAppId"] = admobAppIdReal
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

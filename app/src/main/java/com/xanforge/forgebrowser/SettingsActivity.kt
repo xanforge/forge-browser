@@ -205,6 +205,24 @@ class SettingsActivity : Activity() {
             },
             theme,
         ))
+        column.addView(Ui.button(
+            this,
+            if (Prefs.proWaitlist(this)) "⭐ Forge Pro — interest saved ✓"
+            else "⭐ Forge Pro (coming soon, not on sale)",
+            theme,
+        ) {
+            val nowInterested = !Prefs.proWaitlist(this)
+            Prefs.saveProWaitlist(this, nowInterested)
+            Toast.makeText(
+                this,
+                if (nowInterested) {
+                    "Interest saved on this phone only. Pro will remove " +
+                        "all ads; no payment is taken yet."
+                } else "Interest removed.",
+                Toast.LENGTH_LONG,
+            ).show()
+            render()
+        })
         if (AdsManager.privacyOptionsRequired(this)) {
             column.addView(Ui.button(this, "🔐 Ad privacy options", theme) {
                 AdsManager.showPrivacyOptions(this)
@@ -273,7 +291,7 @@ class SettingsActivity : Activity() {
         section("About")
         column.addView(Ui.smallLabel(
             this,
-            "Forge Browser 0.3.8 by XanForge. AdMob ads + Chrome-parity pack + Phoenix-style downloader + " +
+            "Forge Browser " + BuildConfig.VERSION_NAME + " by XanForge. AdMob ads + Chrome-parity pack + Phoenix-style downloader + " +
                 "status saver, Titanium-style privacy/reader controls. " +
                 "Chrome extensions need a Chromium fork and are on the roadmap, " +
                 "not faked here. YouTube/DRM downloads are not offered " +

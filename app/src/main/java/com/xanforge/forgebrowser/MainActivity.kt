@@ -96,6 +96,7 @@ import com.xanforge.forgebrowser.core.HeavySite
 import com.xanforge.forgebrowser.core.UrlSafety
 import com.xanforge.forgebrowser.core.downloadMayStart
 import com.xanforge.forgebrowser.core.MonetizationConfig
+import com.xanforge.forgebrowser.core.ProOffer
 import com.xanforge.forgebrowser.core.REWARDS_REQUIRED
 import com.xanforge.forgebrowser.core.bannerVisible
 import com.xanforge.forgebrowser.core.formatPassRemaining
@@ -1633,7 +1634,7 @@ class MainActivity : Activity() {
             Triple("🎨", "Appearance", settings.theme.label),
             Triple("🔐", "Privacy & data", ""),
             Triple("🧹", "Clear browsing data…", "Choose"),
-            Triple("ℹ", "About Forge Browser", "v0.3.8"),
+            Triple("ℹ", "About Forge Browser", "v" + BuildConfig.VERSION_NAME),
         )) { i ->
             if (i == 3) showClearData()
             else startActivity(Intent(this, SettingsActivity::class.java))
@@ -4314,6 +4315,31 @@ class MainActivity : Activity() {
             pendingDownload = null
             return
         }
+        if (!AdsManager.canRequestAds) {
+            // Consent not granted (or not yet gathered): ads cannot load,
+            // so say that plainly instead of looping on "no ad available".
+            val builder = AlertDialog.Builder(this)
+                .setTitle("🔒 Unlock downloads ${pass.progressLabel()}")
+                .setMessage(
+                    "Free downloads unlock by watching $REWARDS_REQUIRED " +
+                        "short ads, but ad consent isn't granted yet, so " +
+                        "ads can't load. Your progress " +
+                        "(${pass.progressLabel()}) is saved.\n\n" +
+                        "Forge Pro (${ProOffer.STATUS_LABEL.lowercase()}) " +
+                        "will remove ads and this gate.",
+                )
+                .setPositiveButton("Try again") { _, _ ->
+                    AdsManager.initWithConsent(this) { showUnlockSheet() }
+                }
+                .setNegativeButton("Not now", null)
+            if (AdsManager.privacyOptionsRequired(this)) {
+                builder.setNeutralButton("Ad privacy options") { _, _ ->
+                    AdsManager.showPrivacyOptions(this)
+                }
+            }
+            builder.show()
+            return
+        }
         AdsManager.preloadRewarded(applicationContext)
         AlertDialog.Builder(this)
             .setTitle("🔒 Unlock downloads ${pass.progressLabel()}")
@@ -4396,28 +4422,34 @@ class MainActivity : Activity() {
     }
 
     private fun showProUpsell() {
-        val benefits = """
-            Free (current): browsing, status saver, ad-block, reader mode,
-            ${MonetizationConfig.FREE_MAX_CONCURRENT} downloads at once.
-            Download button unlocks by watching $REWARDS_REQUIRED short ads
-            (24-hour pass), and free shows banner/interstitial ads.
-
-            Forge Pro adds:
-            • Download button always unlocked — no rewarded ads
-            • Up to ${MonetizationConfig.PRO_MAX_CONCURRENT} downloads at once
-            • Media quality picker
-            • HLS stream downloads (open streams)
-            • Wi-Fi / off-peak download scheduling
-            • No ads anywhere
-
-            Planned price: ${MonetizationConfig.PRO_PRICE_PLACEHOLDER}
-            Pro is not on sale yet.
-        """.trimIndent()
+        val interested = Prefs.proWaitlist(this)
+        val benefits = buildString {
+            append("Free (current): browsing, status saver, ad-block, ")
+            append("reader mode, ${MonetizationConfig.FREE_MAX_CONCURRENT} ")
+            append("downloads at once. The download button unlocks by ")
+            append("watching $REWARDS_REQUIRED short ads (24-hour pass), ")
+            append("and free shows banner/interstitial ads.\n\n")
+            append("Forge Pro adds:\n")
+            ProOffer.benefits.forEach { append("• $it\n") }
+            append("\nPlanned price: ")
+            append(MonetizationConfig.PRO_PRICE_PLACEHOLDER)
+            append("\n${ProOffer.STATUS_LABEL}. ${ProOffer.WAITLIST_NOTE}")
+            if (interested) append("\n\n✓ You're on the interest list (this phone).")
+        }
         AlertDialog.Builder(this)
             .setTitle("⭐ Forge Pro")
             .setMessage(benefits)
-            .setPositiveButton("Join the waitlist") { _, _ ->
-                Toast.makeText(this, "Pro is coming soon — thanks for the interest!", Toast.LENGTH_LONG).show()
+            .setPositiveButton(
+                if (interested) "Remove my interest" else "I'm interested",
+            ) { _, _ ->
+                Prefs.saveProWaitlist(this, !interested)
+                Toast.makeText(
+                    this,
+                    if (interested) "Interest removed."
+                    else "Saved on this phone — Pro is coming soon, " +
+                        "no payment taken.",
+                    Toast.LENGTH_LONG,
+                ).show()
             }
             .setNegativeButton("Not now", null)
             .show()

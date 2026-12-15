@@ -23,7 +23,7 @@ class UrlRouterTest {
 
     @Test fun externalAppSchemesHandOff() {
         for (url in listOf(
-            "tel:+2347037950212", "sms:+123", "mailto:a@b.com",
+            "tel:+2348000000000", "sms:+123", "mailto:a@b.com",
             "geo:6.5,3.3", "market://details?id=com.twitter.android",
             "whatsapp://send?phone=123", "tg://resolve?domain=x",
             "spotify:track:abc", "vnd.youtube://watch?v=1",
